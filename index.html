@@ -502,6 +502,10 @@ select option { background: #1a1a2e; }
     <button class="btn btn-primary" onclick="saveRules()">💾 ルールを保存</button>
     <div class="success-msg" id="rulesSuccess">✅ 保存しました</div>
   </div>
+
+  <p style="text-align:center;font-size:11px;color:#555;margin-top:4px">
+    バージョン: <span id="appVersion">—</span>
+  </p>
 </div>
 
 <!-- ===== マスタ未登録モーダル ===== -->
@@ -546,6 +550,7 @@ select option { background: #1a1a2e; }
 
 <script>
 // ========== 定数・データ ==========
+const APP_VERSION = '2026-07-04a'; // 端末間のバージョン確認用（マスタタブ下部に表示）
 const CONVERSION_TABLE = [
   [1,10],[11,20],[21,30],[31,40],[41,50],[51,70],[61,80],[71,90],
   [81,100],[91,110],[101,120],[111,130],[121,140],[131,150],[141,160],
@@ -1386,6 +1391,12 @@ JSONのみ返してください：
 - 区分が無い・判別できない場合は、slot_machines と pachinko_machines は空配列にして、machines にまとめて入れてください。
 - machines には全機種（スロット・パチンコ合算）を入れてください。
 
+【最重要・欠落禁止】
+- 報告文に「パチンコ」の区分・機種・遊技人数のいずれかがある場合、pachinko_count と pachinko_machines を必ず埋めてください。パチンコの情報を丸ごと落とすことは絶対に禁止です。
+- 同様に「スロット」の情報があれば slot_count と slot_machines を必ず埋めてください。
+- スロットとパチンコの両方の区分がある報告文では、必ず両方の count と machines を返してください（片方だけ返すのは誤りです）。
+- 見出しが「パチンコ」「スロット」のように単独行で書かれ、その下に機種が箇条書きされている形式にも必ず対応してください。
+
 エラーチェック項目：
 - 遊技人数が異常に多い（500名超）→桁ミスの疑い
 - 当日スケジュールにないホール
@@ -1467,6 +1478,25 @@ JSONのみ返してください：
     if (data.pachinko_count) document.getElementById('editPachinko').value = data.pachinko_count;
     recalcCount();
 
+    // セーフティネット：報告文にパチンコ/スロットの記載がありそうなのに、解析結果から
+    // 片方が丸ごと抜けている場合は警告を出す（サイレントに消えるのを防ぐ）。
+    const softWarnings = [];
+    const textHasPachinko = /パチンコ/.test(lineText);
+    const textHasSlot = /スロット/.test(lineText);
+    const gotPachinko = pachinkoMachines.length > 0 || !!data.pachinko_count;
+    const gotSlot = slotMachines.length > 0 || !!data.slot_count;
+    if (textHasPachinko && !gotPachinko) {
+      softWarnings.push('報告文にパチンコの情報がありそうですが、解析結果に反映されていません。もう一度「🤖 AIで解析」を押して再解析するか、下の手動編集で人数・機種を追加してください。');
+    }
+    if (textHasSlot && !gotSlot) {
+      softWarnings.push('報告文にスロットの情報がありそうですが、解析結果に反映されていません。再解析するか、手動で人数・機種を追加してください。');
+    }
+    if (softWarnings.length) {
+      const warnEl = document.getElementById('warningSection');
+      warnEl.style.display = 'block';
+      warnEl.innerHTML += softWarnings.map(w => `<div class="warning-box">⚡ ${w}</div>`).join('');
+    }
+
     // ポスト生成（対象ごとに1件ずつ）
     const posts = targets.map(si => {
       const camp = si ? campaigns.find(c => c.id === si.campaignId) : null;
@@ -1496,7 +1526,7 @@ function composePost(hall, campaign, scheduleItem, slotActual, pachinkoActual) {
   const displayName = campaign ? campaign.display : (scheduleItem ? scheduleItem.campaign : '');
 
   let counterLine = '';
-  if (genre === 'slot' || (!pachinkoActual && slotActual)) {
+  if (genre === 'slot') {
     counterLine = isNight
       ? `スロットコーナーのピーク時稼働約${slotPublic || '??'}名`
       : `スロットコーナーの稼働約${slotPublic || '??'}名`;
@@ -2186,6 +2216,11 @@ function nagaseMarkDone(id) {
 async function init() {
   updateTime();
   setInterval(updateTime, 30000);
+
+  // バージョン表示（端末間でコードが揃っているか確認する用）
+  const verEl = document.getElementById('appVersion');
+  if (verEl) verEl.textContent = APP_VERSION;
+  console.log('取材ポストジェネレーター version:', APP_VERSION);
 
   // GAS URL入力欄に保存済みURLをセット
   const savedUrl = localStorage.getItem('gasUrl') || '';
