@@ -290,6 +290,12 @@ select option { background: #1a1a2e; }
 </head>
 <body>
 
+<!-- 新バージョン検出バナー（キャッシュで古いコードを掴み続ける対策） -->
+<div id="updateBanner" style="display:none;position:fixed;top:0;left:0;right:0;z-index:300;background:#1a3a1a;border-bottom:1px solid #4caf50;color:#eafaea;padding:10px 14px;align-items:center;justify-content:space-between;gap:10px;font-size:13px">
+  <span>🔄 新しいバージョンがあります</span>
+  <button onclick="applyUpdate()" style="flex:0 0 auto;background:#4caf50;color:#0f0f1a;border:none;border-radius:8px;padding:6px 12px;font-size:13px;font-weight:700;cursor:pointer">更新する</button>
+</div>
+
 <header>
   <h1>📱 取材ポストジェネレーター</h1>
   <div class="header-right">
@@ -988,6 +994,30 @@ async function reloadFromCloud() {
   } finally {
     isReloading = false;
   }
+}
+
+// ========== 自動アップデート確認 ==========
+// index.html 本体（コード）が古いキャッシュのまま使われ続けるのを防ぐ。
+// 自分自身をキャッシュ無効で取得し、埋め込まれた APP_VERSION が現在のものと違えばバナーを出す。
+let latestVersion = null;
+async function checkForUpdate() {
+  try {
+    const res = await fetch(location.pathname + '?_v=' + Date.now(), { cache: 'no-store' });
+    if (!res.ok) return;
+    const html = await res.text();
+    const m = html.match(/APP_VERSION\s*=\s*['"]([^'"]+)['"]/);
+    if (m && m[1] && m[1] !== APP_VERSION) {
+      latestVersion = m[1];
+      const banner = document.getElementById('updateBanner');
+      if (banner) banner.style.display = 'flex';
+    }
+  } catch(_) { /* オフライン等は無視 */ }
+}
+
+// バナーの「更新する」：バージョン付きURLへ遷移してキャッシュを確実に無効化する
+function applyUpdate() {
+  const v = latestVersion || Date.now();
+  location.href = location.pathname + '?v=' + encodeURIComponent(v);
 }
 
 // ========== 時刻 ==========
@@ -2254,11 +2284,14 @@ async function init() {
     if (key) localStorage.setItem('apiKey', key.trim());
   }
 
-  // アプリを前面に戻したときにクラウドから読み直す（スマホでの「開いても古い」対策）
+  // 前面復帰時：クラウド再読み込み＋新バージョン確認
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible') reloadFromCloud();
+    if (document.visibilityState === 'visible') { reloadFromCloud(); checkForUpdate(); }
   });
   window.addEventListener('focus', reloadFromCloud);
+
+  // 起動時に新バージョンがないか確認
+  checkForUpdate();
 }
 
 init();
