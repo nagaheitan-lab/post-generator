@@ -563,7 +563,7 @@ select option { background: #1a1a2e; }
 
 <script>
 // ========== 定数・データ ==========
-const APP_VERSION = '2026-07-04b'; // 端末間のバージョン確認用（マスタタブ下部に表示）
+const APP_VERSION = '2026-07-04d'; // 端末間のバージョン確認用（マスタタブ下部に表示）
 const CONVERSION_TABLE = [
   [1,10],[11,20],[21,30],[31,40],[41,50],[51,70],[61,80],[71,90],
   [81,100],[91,110],[101,120],[111,130],[121,140],[131,150],[141,160],
@@ -899,6 +899,11 @@ function applyCloudData(data) {
     otherRules = data.otherRules;
     localStorage.setItem('otherRules', data.otherRules);
   }
+  if (data.campaigns) {
+    campaigns = JSON.parse(data.campaigns);
+    localStorage.setItem('campaigns', data.campaigns);
+    nextId = Math.max(0, ...campaigns.map(c => c.id)) + 1;
+  }
   // クラウドの更新時刻を引き継ぐ
   if (data.updatedAt !== undefined) {
     dataUpdatedAt = parseInt(data.updatedAt || '0', 10);
@@ -949,7 +954,8 @@ async function syncToCloud() {
       todaySchedule: JSON.stringify(todaySchedule),
       nagaseEntries: JSON.stringify(nagaseEntries),
       excludeKeywords: JSON.stringify(excludeKeywords),
-      otherRules: otherRules
+      otherRules: otherRules,
+      campaigns: JSON.stringify(campaigns) // 取材マスタも同期（ジャンル・種別の端末間ズレを防ぐ）
     };
     await fetch(url, {
       method: 'POST',
@@ -1093,6 +1099,7 @@ async function callAI(prompt) {
     body: JSON.stringify({
       model: 'claude-sonnet-4-6',
       max_tokens: 4096,
+      temperature: 0, // 抽出タスクなので揺らぎをなくす（端末や実行タイミングで結果が変わるのを防ぐ）
       messages: [{ role: 'user', content: prompt }]
     })
   });
@@ -1402,6 +1409,7 @@ async function parseAndGenerate() {
   if (!lineText) { alert('LINEの報告を貼り付けてください'); return; }
 
   document.getElementById('postThinking').classList.add('show');
+  document.getElementById('postThinking').textContent = '🤖 AIが解析中...';
   document.getElementById('errorSection').style.display = 'none';
   document.getElementById('warningSection').style.display = 'none';
   document.getElementById('resultSection').style.display = 'none';
@@ -1443,6 +1451,10 @@ JSONのみ返してください：
 - 区分が無い・判別できない場合は、slot_machines と pachinko_machines は空配列にして、machines にまとめて入れてください。
 - machines には全機種（スロット・パチンコ合算）を入れてください。
 
+【機種名の表記ルール・厳守】
+- 機種名は報告文の表記を一字一句そのままコピーしてください。省略・言い換え・表記の変換（例：「ミリオンGOD」→「ミリオンゴッド」、「戦国乙女５」→「戦国5」のような書き換え）は絶対に禁止です。
+- 配列の1要素には機種を1つだけ入れてください。複数の機種を「・」や「、」で連結して1要素にまとめることは禁止です。
+
 【最重要・欠落禁止】
 - 報告文に「パチンコ」の区分・機種・遊技人数のいずれかがある場合、pachinko_count と pachinko_machines を必ず埋めてください。パチンコの情報を丸ごと落とすことは絶対に禁止です。
 - 同様に「スロット」の情報があれば slot_count と slot_machines を必ず埋めてください。
@@ -1462,8 +1474,24 @@ JSONのみ返してください：
 - 使用するのはスロット遊技人数・パチンコ遊技人数のみです。`;
 
   try {
-    const result = await callAI(prompt);
-    const data = JSON.parse(result.replace(/```json|```/g, '').trim());
+    // 解析は最大2回試行。報告文にパチンコ/スロットの記載があるのに解析結果から
+    // 丸ごと抜けていたら、1回だけ自動で再解析する（サイレントな欠落を防ぐ）。
+    const _hasPachinko = /パチンコ/.test(lineText);
+    const _hasSlot = /スロット/.test(lineText);
+    let data = null;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const extra = attempt === 0 ? '' :
+        '\n\n【再解析依頼・最優先】前回の解析ではパチンコまたはスロットの情報が欠落していました。報告文を上から1行ずつ読み直し、パチンコ・スロット双方の遊技人数と機種（原文表記のまま）を必ずすべて含めてください。';
+      const result = await callAI(prompt + extra);
+      // JSONの前後に余計な文章が付いても最初の { から最後の } までを抽出してパースする
+      const cleaned = result.replace(/```json|```/g, '').trim();
+      const jsonMatch = cleaned.match(/\{[\s\S]*\}/);
+      data = JSON.parse(jsonMatch ? jsonMatch[0] : cleaned);
+      const okPachinko = !_hasPachinko || !!data.pachinko_count || (data.pachinko_machines || []).length > 0;
+      const okSlot = !_hasSlot || !!data.slot_count || (data.slot_machines || []).length > 0;
+      if (okPachinko && okSlot) break;
+      document.getElementById('postThinking').textContent = '🤖 欠落を検知したため再解析中...';
+    }
 
     // エラー表示
     if (data.errors && data.errors.length > 0) {
@@ -2089,10 +2117,32 @@ function renderMasterList() {
         <div class="mi-name">${c.name}</div>
         <div class="mi-display">${c.display}</div>
       </div>
-      <span class="mi-genre">${genreLabel[c.genre]}${campaignNoMachines(c) ? '<br>🎭 機種なし' : ''}</span>
+      <div style="display:flex;flex-direction:column;gap:4px;align-items:flex-end;flex-shrink:0">
+        <span class="mi-genre" onclick="cycleGenre(${c.id})" style="cursor:pointer" title="タップでジャンル変更">${genreLabel[c.genre] || c.genre} ▼</span>
+        <span class="mi-genre" onclick="toggleKind(${c.id})" style="cursor:pointer" title="タップで種別変更">${campaignNoMachines(c) ? '🎭 機種なし' : '🔍 機種あり'} ▼</span>
+      </div>
       <button class="btn btn-danger btn-small" onclick="deleteCampaign(${c.id})">削除</button>
     </div>
   `).join('');
+}
+
+// ジャンルをタップで切り替え（スロット→パチンコ→両方→…）
+function cycleGenre(id) {
+  const c = campaigns.find(x => x.id === id);
+  if (!c) return;
+  const order = ['slot', 'pachinko', 'both'];
+  c.genre = order[(order.indexOf(c.genre) + 1) % order.length];
+  save();
+  renderMasterList();
+}
+
+// 種別（機種あり＝調査隊系／機種なし＝マスク・レンジャー系）をタップで切り替え
+function toggleKind(id) {
+  const c = campaigns.find(x => x.id === id);
+  if (!c) return;
+  c.noMachines = !campaignNoMachines(c);
+  save();
+  renderMasterList();
 }
 
 // ========== ルール ==========
