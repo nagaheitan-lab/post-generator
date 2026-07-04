@@ -381,6 +381,7 @@ select option { background: #1a1a2e; }
       <div class="info-row"><span>パチンコ公表</span><span class="highlight" id="pachinkoPublicEdit">—</span></div>
       <hr class="divider">
 
+      <p class="section-note" id="machineSkipNote" style="display:none">🎭 この取材（マスク・レンジャー系）は高稼働機種をポストに載せません（下の機種入力は無視されます）。</p>
       <label>高稼働機種（最大5機種／投稿全体の文字数に収まる分だけ自動採用）</label>
       <div style="display:flex;gap:8px;margin-bottom:6px">
         <input type="text" id="machineInput" placeholder="機種名を入力してEnter" onkeydown="addMachineOnEnter(event)" style="margin:0;flex:1">
@@ -450,7 +451,7 @@ select option { background: #1a1a2e; }
   <div class="card">
     <div class="card-title">➕ 取材を追加</div>
     <label>取材名（略称でもOK）</label>
-    <input type="text" id="newName" placeholder="例：クロロ調査隊チームＳ">
+    <input type="text" id="newName" placeholder="例：クロロ調査隊チームＳ" oninput="autoDetectKind(this.value)">
     <label>表示名</label>
     <input type="text" id="newDisplay" placeholder="例：クロロ調査隊チームＳ⚡">
     <label style="margin-top:2px">絵文字を選んで末尾に追加</label>
@@ -465,6 +466,12 @@ select option { background: #1a1a2e; }
       <div class="genre-btn" id="genre-pachinko" onclick="selectGenre('pachinko')">🎯 パチンコ</div>
       <div class="genre-btn" id="genre-both" onclick="selectGenre('both')">🎮 両方</div>
     </div>
+    <label>種別</label>
+    <div class="genre-row">
+      <div class="genre-btn active" id="kind-chosatai" onclick="selectKind('chosatai')">🔍 調査隊（機種あり）</div>
+      <div class="genre-btn" id="kind-mask" onclick="selectKind('mask')">🎭 マスク・レンジャー（機種なし）</div>
+    </div>
+    <p class="section-note" style="margin-top:-4px">マスク・レンジャー系は高稼働機種をポストに載せません（取材名から自動判定されます）。</p>
     <button class="btn btn-primary" onclick="addCampaign()">追加する</button>
     <div class="success-msg" id="addSuccess" style="display:none">✅ 追加しました</div>
   </div>
@@ -556,7 +563,7 @@ select option { background: #1a1a2e; }
 
 <script>
 // ========== 定数・データ ==========
-const APP_VERSION = '2026-07-04a'; // 端末間のバージョン確認用（マスタタブ下部に表示）
+const APP_VERSION = '2026-07-04b'; // 端末間のバージョン確認用（マスタタブ下部に表示）
 const CONVERSION_TABLE = [
   [1,10],[11,20],[21,30],[31,40],[41,50],[51,70],[61,80],[71,90],
   [81,100],[91,110],[101,120],[111,130],[121,140],[131,150],[141,160],
@@ -752,6 +759,7 @@ let campaigns = JSON.parse(localStorage.getItem('campaigns') || 'null') || DEFAU
 let todaySchedule = JSON.parse(localStorage.getItem('todaySchedule') || '[]');
 let machines = [];
 let selectedGenre = 'slot';
+let selectedKind = 'chosatai'; // 取材種別（chosatai=調査隊/機種あり, mask=マスク・レンジャー/機種なし）
 let currentHallId = null;
 let currentTargets = [];   // 生成中ポストの対象スケジュール（同一ホール複数取材に対応）
 let currentPostHall = '';  // スケジュール未一致時のホール名
@@ -1174,12 +1182,17 @@ function showUnknownModal(unknownItems) {
           <div class="genre-btn" id="ng_pachinko_${i}" onclick="selectNGGenre(${i},'pachinko')" style="flex:1;padding:6px;font-size:11px">🎯 パチンコ</div>
           <div class="genre-btn" id="ng_both_${i}" onclick="selectNGGenre(${i},'both')" style="flex:1;padding:6px;font-size:11px">🎮 両方</div>
         </div>
+        <div style="display:flex;gap:6px;margin-top:6px">
+          <div class="genre-btn ${/マスク|レンジャー/.test(item.campaign) ? '' : 'active'}" id="nk_chosatai_${i}" onclick="selectNGKind(${i},'chosatai')" style="flex:1;padding:6px;font-size:11px">🔍 調査隊（機種あり）</div>
+          <div class="genre-btn ${/マスク|レンジャー/.test(item.campaign) ? 'active' : ''}" id="nk_mask_${i}" onclick="selectNGKind(${i},'mask')" style="flex:1;padding:6px;font-size:11px">🎭 マスク・レンジャー（機種なし）</div>
+        </div>
       </div>
     </div>
   `).join('');
   document.getElementById('unknownModal').style.display = 'block';
-  // ジャンル選択状態を管理
+  // ジャンル・種別の選択状態を管理（種別は取材名から初期値を自動判定）
   window._ngGenres = unknownItems.map(() => 'slot');
+  window._ngKinds = unknownItems.map(it => /マスク|レンジャー/.test(it.campaign) ? 'mask' : 'chosatai');
   window._unknownItems = unknownItems;
   // 各行の絵文字ピッカーを描画
   unknownItems.forEach((_, i) => {
@@ -1199,6 +1212,12 @@ function selectNGGenre(i, genre) {
   });
 }
 
+function selectNGKind(i, kind) {
+  window._ngKinds[i] = kind;
+  document.getElementById(`nk_chosatai_${i}`).classList.toggle('active', kind === 'chosatai');
+  document.getElementById(`nk_mask_${i}`).classList.toggle('active', kind === 'mask');
+}
+
 function resolveUnknown() {
   const { json, dateStr, appendMode, staffRaw } = pendingScheduleData;
   const unknownItems = window._unknownItems;
@@ -1213,8 +1232,9 @@ function resolveUnknown() {
       // 新規登録：マスタに追加してIDを紐付け
       const displayName = document.getElementById(`newDisplay_${i}`).value.trim() || item.campaign;
       const genre = window._ngGenres[i] || 'slot';
+      const kind = (window._ngKinds && window._ngKinds[i]) || 'chosatai';
       const newId = nextId++;
-      campaigns.push({ id: newId, name: item.campaign, display: displayName, genre });
+      campaigns.push({ id: newId, name: item.campaign, display: displayName, genre, noMachines: kind === 'mask' });
       // jsonのmatched_campaign_idを更新
       const target = json.find(j => j.hall === item.hall && j.campaign === item.campaign);
       if (target) target.matched_campaign_id = newId;
@@ -1277,6 +1297,8 @@ function processSchedule(appendMode) {
       const staff = cols[cols.length - 1].trim();
       if (staff.includes('長瀬')) {
         nagaseHalls.add(hall);
+      } else if (staff.includes('藤森')) {
+        // 藤森担当は自分扱い：除外せず通常どおりスケジュール登録する
       } else {
         nonNagaseHalls.add(hall);
       }
@@ -1542,6 +1564,14 @@ JSONのみ返してください：
 }
 
 // 1件分のポスト文を組み立てて返す（DOMは触らない）。機種は投稿全体が上限に収まる分だけ採用。
+// 取材の種別判定：マスク・レンジャー系は高稼働機種をポストに載せない。
+// noMachines フラグが明示されていればそれを優先。未設定の既存マスタは名前から自動判定。
+function campaignNoMachines(c) {
+  if (!c) return false;
+  if (c.noMachines !== undefined) return !!c.noMachines;
+  return /マスク|レンジャー/.test(c.name || '') || /マスク|レンジャー/.test(c.display || '');
+}
+
 function composePost(hall, campaign, scheduleItem, slotActual, pachinkoActual) {
   const today = new Date();
   const dateStr = `${today.getMonth()+1}/${today.getDate()}`;
@@ -1577,10 +1607,14 @@ function composePost(hall, campaign, scheduleItem, slotActual, pachinkoActual) {
     : `\n\n店内盛り上がってるようですね⤴️⤴️\nこの後も、まだまだチャンスがありそう👍\n\nPR`;
 
   // 機種選定。
+  // ・マスク・レンジャー系の取材：高稼働機種は載せない。
   // ・S/P両取材 & スロット/パチンコの振り分けがある場合：S→P交互で優先採用し、表示はSまとめ→Pまとめ。
   // ・それ以外（スロット取材／パチンコ取材、または振り分けが無い場合）：ジャンルに合う機種を上から詰める。
   let kept, candidateCount;
-  if (genre === 'both' && !machinesEdited && (slotMachines.length || pachinkoMachines.length)) {
+  if (campaign && campaignNoMachines(campaign)) {
+    kept = [];
+    candidateCount = 0;
+  } else if (genre === 'both' && !machinesEdited && (slotMachines.length || pachinkoMachines.length)) {
     const r = fitMachinesBoth(header, footer, slotMachines, pachinkoMachines);
     kept = r.machines;
     candidateCount = r.candidateCount;
@@ -1638,6 +1672,16 @@ function renderPosts(list) {
       ${doneBtn}
     </div>`;
   }).join('');
+
+  // 対象の取材がすべてマスク・レンジャー系なら「機種は載らない」注意書きを表示
+  const noteEl = document.getElementById('machineSkipNote');
+  if (noteEl) {
+    const allNoMach = currentTargets.length > 0 && currentTargets.every(si => {
+      const c = campaigns.find(x => x.id === si.campaignId);
+      return c && campaignNoMachines(c);
+    });
+    noteEl.style.display = allNoMach ? 'block' : 'none';
+  }
 
   document.getElementById('resultSection').style.display = 'block';
   document.getElementById('resultSection').scrollIntoView({ behavior: 'smooth' });
@@ -1756,14 +1800,57 @@ function clearPostTab() {
 }
 
 // ========== 進捗 ==========
+// 未報告ホールの展開用テンプレ（id → テンプレ文字列）。renderProgress のたびに作り直す。
+let unreportedTemplates = {};
+
+// 報告部分（人数・機種）を空欄にしたポストのテンプレを作る。
+// composePost と同じヘッダー／フッター構成だが、解析中の機種などグローバル状態には依存しない。
+function buildBlankTemplate(s) {
+  const c = campaigns.find(x => x.id === s.campaignId);
+  const displayName = c ? c.display : s.campaign;
+  const genre = c ? c.genre : 'slot';
+  const today = new Date();
+  const dateStr = `${today.getMonth()+1}/${today.getDate()}`;
+  const isNight = getTimeType() === 'night';
+  const line = (label) => isNight
+    ? `${label}コーナーのピーク時稼働約◯名`
+    : `${label}コーナーの稼働約◯名`;
+  let counterLine;
+  if (genre === 'pachinko') counterLine = line('パチンコ');
+  else if (genre === 'both') counterLine = line('スロット') + '\n' + line('パチンコ');
+  else counterLine = line('スロット');
+  const header = `${dateStr} ${displayName}\n${s.hall}\n\n現場の状況をリポートします📸\n${counterLine}`;
+  // マスク・レンジャー系は高稼働機種ブロックなし。それ以外は空欄の骨組みを入れる。
+  const machineBlock = (c && campaignNoMachines(c)) ? '' : `\n\n📝高稼働機種\n・`;
+  const footer = isNight
+    ? `\n\n店内盛り上がっていたようですね⤴️⤴️\n\nPR`
+    : `\n\n店内盛り上がってるようですね⤴️⤴️\nこの後も、まだまだチャンスがありそう👍\n\nPR`;
+  return header + machineBlock + footer;
+}
+
+function toggleUnreportedTpl(id) {
+  const el = document.getElementById('unrepTpl_' + id);
+  if (el) el.style.display = el.style.display === 'none' ? 'block' : 'none';
+}
+
+function copyUnreportedTpl(id) {
+  const text = unreportedTemplates[id];
+  if (!text) return;
+  navigator.clipboard.writeText(text).then(() => {
+    const el = document.getElementById('unrepTplCopy_' + id);
+    if (el) { el.style.display = 'block'; setTimeout(() => el.style.display = 'none', 2000); }
+  });
+}
+
 function renderProgress() {
   const total = todaySchedule.length;
   // ポスト済み（自分）= posted フラグ
   const myPosted = todaySchedule.filter(s => s.posted);
   // 完了ホール（全体）= posted または allDone フラグ
   const allDone = todaySchedule.filter(s => s.allDone);
-  // 未報告 = allDone でないもの
-  const unreported = todaySchedule.filter(s => !s.allDone);
+  // 未報告 = allDone でないもの（五十音順で表示。※漢字は読みでなく文字コード順になる点に注意）
+  const unreported = todaySchedule.filter(s => !s.allDone)
+    .sort((a, b) => (a.hall || '').localeCompare(b.hall || '', 'ja'));
 
   // サマリー更新
   document.getElementById('statMyPosted').textContent = myPosted.length;
@@ -1778,9 +1865,10 @@ function renderProgress() {
     const myBadge = s.posted ? '<span style="font-size:10px;color:#e94560;margin-left:4px">✍️自分</span>' : '';
     return `<div class="schedule-item" style="${opts.style || ''}">
       <div class="si-status ${s.allDone ? 'done' : ''}" style="${s.posted ? 'background:#e94560' : ''}"></div>
-      <div class="si-info">
+      <div class="si-info" ${opts.infoClick ? `onclick="${opts.infoClick}" style="cursor:pointer"` : ''}>
         <div class="si-name">${s.hall}${myBadge}</div>
         <div class="si-campaign">${displayName}</div>
+        ${opts.hint ? `<div style="font-size:10px;color:#888">${opts.hint}</div>` : ''}
       </div>
       ${opts.action || ''}
     </div>`;
@@ -1793,15 +1881,26 @@ function renderProgress() {
     unreportedEl.innerHTML = '<p style="color:#4caf50;font-size:13px;text-align:center;padding:12px">全ホール完了 ✅</p>';
     copyBtn.style.display = 'none';
   } else {
-    unreportedEl.innerHTML = unreported.map(s =>
-      makeItem(s, {
+    unreportedTemplates = {};
+    unreportedEl.innerHTML = unreported.map(s => {
+      unreportedTemplates[s.id] = buildBlankTemplate(s);
+      const item = makeItem(s, {
         style: 'border-color:#ff9800;background:#1a1500',
+        infoClick: `toggleUnreportedTpl(${s.id})`,
+        hint: '▼ タップでポストのテンプレを表示',
         action: `<div style="display:flex;gap:6px;flex-shrink:0">
           <button class="btn btn-small" style="background:#e94560;color:#fff;font-size:11px" onclick="markMyPosted(${s.id})">✍️自分</button>
           <button class="btn btn-small" style="background:#ff9800;color:#000;font-size:11px" onclick="markAllDone(${s.id})">完了</button>
         </div>`
-      })
-    ).join('');
+      });
+      const tpl = `<div id="unrepTpl_${s.id}" style="display:none;margin:-4px 0 10px;padding:10px;border:1px dashed #ff9800;border-radius:8px;background:#12100a">
+        <div class="result-box" style="font-size:12px;margin-bottom:8px">${escapeHtml(unreportedTemplates[s.id])}</div>
+        <p style="font-size:10px;color:#888;margin:0 0 8px">※ 稼働人数（◯）と機種名は空欄です。コピー後に埋めてください。</p>
+        <button class="btn btn-primary btn-small" onclick="copyUnreportedTpl(${s.id})">📋 テンプレをコピー</button>
+        <div class="success-msg" id="unrepTplCopy_${s.id}">✅ コピーしました！</div>
+      </div>`;
+      return item + tpl;
+    }).join('');
     copyBtn.style.display = 'block';
   }
 
@@ -1855,7 +1954,8 @@ function unmarkPosted(id) {
 
 // 未報告ホールをLINE用にコピー
 function copyUnreported() {
-  const unreported = todaySchedule.filter(s => !s.allDone);
+  const unreported = todaySchedule.filter(s => !s.allDone)
+    .sort((a, b) => (a.hall || '').localeCompare(b.hall || '', 'ja'));
   if (!unreported.length) return;
   const text = '【未報告ホール確認依頼】\n'
     + unreported.map(s => {
@@ -1947,11 +2047,23 @@ function selectGenre(g) {
   );
 }
 
+function selectKind(k) {
+  selectedKind = k;
+  document.getElementById('kind-chosatai').classList.toggle('active', k === 'chosatai');
+  document.getElementById('kind-mask').classList.toggle('active', k === 'mask');
+}
+
+// 取材名の入力内容から種別を自動選択（手動で切り替えれば上書き可能）
+function autoDetectKind(name) {
+  if (/マスク|レンジャー/.test(name)) selectKind('mask');
+  else if (/調査隊/.test(name)) selectKind('chosatai');
+}
+
 function addCampaign() {
   const name = document.getElementById('newName').value.trim();
   const display = document.getElementById('newDisplay').value.trim() || name;
   if (!name) { alert('取材名を入力してください'); return; }
-  campaigns.push({ id: nextId++, name, display, genre: selectedGenre });
+  campaigns.push({ id: nextId++, name, display, genre: selectedGenre, noMachines: selectedKind === 'mask' });
   save();
   renderMasterList();
   document.getElementById('newName').value = '';
@@ -1977,7 +2089,7 @@ function renderMasterList() {
         <div class="mi-name">${c.name}</div>
         <div class="mi-display">${c.display}</div>
       </div>
-      <span class="mi-genre">${genreLabel[c.genre]}</span>
+      <span class="mi-genre">${genreLabel[c.genre]}${campaignNoMachines(c) ? '<br>🎭 機種なし' : ''}</span>
       <button class="btn btn-danger btn-small" onclick="deleteCampaign(${c.id})">削除</button>
     </div>
   `).join('');
@@ -2096,6 +2208,9 @@ function renderNagaseList() {
       <div class="info-row"><span>パチンコ公表</span><span class="highlight" id="nagase-pachinko-pub-${entry.id}">${pachPub ? pachPub+'名' : '—'}</span></div>
       <hr class="divider">
 
+      ${campaignNoMachines(campaign) ? `
+      <p class="section-note" style="margin-bottom:6px">🎭 この取材（マスク・レンジャー系）は高稼働機種の入力・記載は不要です。</p>
+      ` : `
       <label>高稼働機種（最大5機種／投稿全体の文字数に収まる分だけ自動採用）</label>
       <div style="display:flex;gap:8px;margin-bottom:6px">
         <input type="text" id="nagase-machine-input-${entry.id}" placeholder="機種名を入力してEnter"
@@ -2105,6 +2220,7 @@ function renderNagaseList() {
       </div>
       <div id="nagase-machine-tags-${entry.id}" style="margin-bottom:6px;min-height:28px">${machineList}</div>
       <div class="char-count" id="nagase-machine-count-${entry.id}">${machCount} / 5機種（文字数に応じて自動調整）</div>
+      `}
 
       <button class="btn btn-primary" onclick="nagaseGenPost('${entry.id}')">🤖 ポスト文を生成</button>
 
@@ -2206,7 +2322,7 @@ function nagaseGenPost(id) {
   const footer = isNight
     ? `\n\n店内盛り上がっていたようですね⤴️⤴️\n\nPR`
     : `\n\n店内盛り上がってるようですね⤴️⤴️\nこの後も、まだまだチャンスがありそう👍\n\nPR`;
-  const allMachines = (entry.machines || []).slice(0, 5);
+  const allMachines = campaignNoMachines(campaign) ? [] : (entry.machines || []).slice(0, 5);
   const kept = fitMachines(header, footer, allMachines);
   const machineBlock = kept.length ? `\n\n📝高稼働機種\n・${kept.join('\n・')}` : '';
   const post = header + machineBlock + footer;
