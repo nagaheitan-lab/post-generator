@@ -459,7 +459,9 @@ select option { background: #1a1a2e; }
     <div class="emoji-custom-row">
       <input type="text" id="masterCustomEmoji" placeholder="その他の絵文字を入力" maxlength="12">
       <button class="btn btn-secondary btn-small" onclick="addCustomEmoji('master')">追加</button>
+      <button class="btn btn-secondary btn-small" onclick="insertLineBreakMark('newDisplay')">⏎ 改行</button>
     </div>
+    <p class="section-note" style="margin-top:-4px">「⏎ 改行」は表示名のカーソル位置に⏎を挿入します。⏎の位置でポスト上は改行されます。</p>
     <label>ジャンル</label>
     <div class="genre-row">
       <div class="genre-btn active" id="genre-slot" onclick="selectGenre('slot')">🎰 スロット</div>
@@ -563,7 +565,7 @@ select option { background: #1a1a2e; }
 
 <script>
 // ========== 定数・データ ==========
-const APP_VERSION = '2026-07-04h'; // 端末間のバージョン確認用（マスタタブ下部に表示）
+const APP_VERSION = '2026-07-04k'; // 端末間のバージョン確認用（マスタタブ下部に表示）
 const CONVERSION_TABLE = [
   [1,10],[11,20],[21,30],[31,40],[41,50],[51,70],[61,80],[71,90],
   [81,100],[91,110],[101,120],[111,130],[121,140],[131,150],[141,160],
@@ -957,11 +959,19 @@ async function syncToCloud() {
       otherRules: otherRules,
       campaigns: JSON.stringify(campaigns) // 取材マスタも同期（ジャンル・種別の端末間ズレを防ぐ）
     };
-    await fetch(url, {
+    const resp = await fetch(url, {
       method: 'POST',
       body: JSON.stringify(payload)
     });
-    if (statusEl) statusEl.textContent = '☁️ 同期完了: ' + new Date().toLocaleTimeString('ja-JP');
+    // 新GAS（汎用版）は {ok:true} を返す。保存に失敗していれば警告を出して気づけるようにする。
+    let saveOk = false;
+    try {
+      const txt = await resp.text();
+      saveOk = resp.ok && /"ok"\s*:\s*true/.test(txt);
+    } catch(_) {}
+    if (statusEl) statusEl.textContent = saveOk
+      ? '☁️ 同期完了: ' + new Date().toLocaleTimeString('ja-JP')
+      : '⚠️ 送信したがGAS側の保存を確認できず: ' + new Date().toLocaleTimeString('ja-JP');
   } catch(e) {
     if (statusEl) statusEl.textContent = '⚠️ 同期エラー: ' + e.message;
   }
@@ -980,7 +990,9 @@ async function loadFromCloud() {
     // クラウドが自分と同じか新しいときだけ取り込む（自分の新しい編集を消さない）
     if (cloudTs >= dataUpdatedAt) {
       applyCloudData(data);
-      if (statusEl) statusEl.textContent = '☁️ 読み込み完了: ' + new Date().toLocaleTimeString('ja-JP');
+      // クラウドに取材マスタが含まれているかを表示（GASが未対応だと campaigns が返ってこない）
+      const masterNote = data.campaigns !== undefined ? '' : '（⚠️ クラウドに取材マスタなし：GASが未対応の可能性）';
+      if (statusEl) statusEl.textContent = '☁️ 読み込み完了' + masterNote + ': ' + new Date().toLocaleTimeString('ja-JP');
     } else {
       if (statusEl) statusEl.textContent = '☁️ こちらが最新のため取り込みなし: ' + new Date().toLocaleTimeString('ja-JP');
     }
@@ -1183,7 +1195,9 @@ function showUnknownModal(unknownItems) {
         <div class="emoji-custom-row">
           <input type="text" id="modalCustomEmoji_${i}" placeholder="その他" maxlength="12" style="font-size:16px">
           <button class="btn btn-secondary btn-small" onclick="addCustomEmoji('modal',${i})">追加</button>
+          <button class="btn btn-secondary btn-small" onclick="insertLineBreakMark('newDisplay_${i}')">⏎ 改行</button>
         </div>
+        <div style="font-size:10px;color:#888;margin:2px 0 4px">⏎の位置でポスト上は改行されます</div>
         <div style="display:flex;gap:6px;margin-top:4px">
           <div class="genre-btn active" id="ng_slot_${i}" onclick="selectNGGenre(${i},'slot')" style="flex:1;padding:6px;font-size:11px">🎰 スロット</div>
           <div class="genre-btn" id="ng_pachinko_${i}" onclick="selectNGGenre(${i},'pachinko')" style="flex:1;padding:6px;font-size:11px">🎯 パチンコ</div>
@@ -1640,6 +1654,23 @@ function campaignNoMachines(c) {
   return /マスク|レンジャー/.test(c.name || '') || /マスク|レンジャー/.test(c.display || '');
 }
 
+// 表示名の改行マーク「⏎」を実際の改行に変換する（ポスト本文用）。
+// マスタ一覧や編集画面ではマークのまま見えるので、どこで改行されるか分かりやすい。
+function displayForPost(d) {
+  return (d || '').replace(/⏎/g, '\n');
+}
+
+// 表示名入力欄のカーソル位置に改行マーク「⏎」を挿入する
+function insertLineBreakMark(inputId) {
+  const input = document.getElementById(inputId);
+  if (!input) return;
+  const start = input.selectionStart ?? input.value.length;
+  const end = input.selectionEnd ?? input.value.length;
+  input.value = input.value.slice(0, start) + '⏎' + input.value.slice(end);
+  input.focus();
+  try { input.setSelectionRange(start + 1, start + 1); } catch(_) {}
+}
+
 function composePost(hall, campaign, scheduleItem, slotActual, pachinkoActual) {
   const today = new Date();
   const dateStr = `${today.getMonth()+1}/${today.getDate()}`;
@@ -1651,7 +1682,7 @@ function composePost(hall, campaign, scheduleItem, slotActual, pachinkoActual) {
   const pachinkoPublic = convertCount(pachinkoActual);
 
   const genre = campaign ? campaign.genre : 'slot';
-  const displayName = campaign ? campaign.display : (scheduleItem ? scheduleItem.campaign : '');
+  const displayName = displayForPost(campaign ? campaign.display : (scheduleItem ? scheduleItem.campaign : ''));
 
   let counterLine = '';
   if (genre === 'slot') {
@@ -1875,7 +1906,7 @@ let unreportedTemplates = {};
 // composePost と同じヘッダー／フッター構成だが、解析中の機種などグローバル状態には依存しない。
 function buildBlankTemplate(s) {
   const c = findCampaignForSchedule(s);
-  const displayName = c ? c.display : s.campaign;
+  const displayName = displayForPost(c ? c.display : s.campaign);
   const genre = c ? c.genre : 'slot';
   const today = new Date();
   const dateStr = `${today.getMonth()+1}/${today.getDate()}`;
@@ -1935,7 +1966,7 @@ function renderProgress() {
       <div class="si-status ${s.allDone ? 'done' : ''}" style="${s.posted ? 'background:#e94560' : ''}"></div>
       <div class="si-info" ${opts.infoClick ? `onclick="${opts.infoClick}" style="cursor:pointer"` : ''}>
         <div class="si-name">${s.hall}${myBadge}</div>
-        <div class="si-campaign">${displayName}</div>
+        <div class="si-campaign">${displayName.replace(/⏎/g, '<br>')}</div>
         ${opts.hint ? `<div style="font-size:10px;color:#888">${opts.hint}</div>` : ''}
       </div>
       ${opts.action || ''}
@@ -2208,7 +2239,7 @@ function renderMasterList() {
 function editDisplay(id) {
   const c = campaigns.find(x => x.id === id);
   if (!c) return;
-  const v = prompt('表示名を編集（絵文字含む）', c.display);
+  const v = prompt('表示名を編集（絵文字含む・⏎の位置でポスト上は改行されます）', c.display);
   if (v === null) return;
   const t = v.trim();
   if (!t) return;
@@ -2328,7 +2359,7 @@ function renderNagaseList() {
         <span>🏠 ${entry.hall}</span>
         ${entry.posted ? '<span style="color:#4caf50;font-size:11px">✅ポスト済</span>' : ''}
       </div>
-      <div style="font-size:12px;color:#aaa;margin-bottom:10px">${displayName}</div>
+      <div style="font-size:12px;color:#aaa;margin-bottom:10px">${displayName.replace(/⏎/g, '<br>')}</div>
 
       <label>稼働人数（実数）</label>
       <div style="display:flex;gap:8px;margin-bottom:10px">
@@ -2430,7 +2461,7 @@ function nagaseGenPost(id) {
   if (!entry) return;
   const campaign = findCampaignForSchedule(entry);
   const genre = campaign ? campaign.genre : 'slot';
-  const displayName = campaign ? campaign.display : (entry.campaign || '');
+  const displayName = displayForPost(campaign ? campaign.display : (entry.campaign || ''));
   const today = new Date();
   const dateStr = `${today.getMonth()+1}/${today.getDate()}`;
   const timeType = getTimeType();
