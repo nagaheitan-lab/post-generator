@@ -457,7 +457,7 @@ select option { background: #1a1a2e; }
     <label style="margin-top:2px">絵文字を選んで末尾に追加</label>
     <div class="emoji-picker" id="masterEmojiPicker"></div>
     <div class="emoji-custom-row">
-      <input type="text" id="masterCustomEmoji" placeholder="その他の絵文字を入力" maxlength="4">
+      <input type="text" id="masterCustomEmoji" placeholder="その他の絵文字を入力" maxlength="12">
       <button class="btn btn-secondary btn-small" onclick="addCustomEmoji('master')">追加</button>
     </div>
     <label>ジャンル</label>
@@ -563,7 +563,7 @@ select option { background: #1a1a2e; }
 
 <script>
 // ========== 定数・データ ==========
-const APP_VERSION = '2026-07-04g'; // 端末間のバージョン確認用（マスタタブ下部に表示）
+const APP_VERSION = '2026-07-04h'; // 端末間のバージョン確認用（マスタタブ下部に表示）
 const CONVERSION_TABLE = [
   [1,10],[11,20],[21,30],[31,40],[41,50],[51,70],[61,80],[71,90],
   [81,100],[91,110],[101,120],[111,130],[121,140],[131,150],[141,160],
@@ -1181,7 +1181,7 @@ function showUnknownModal(unknownItems) {
         <div style="font-size:11px;color:#aaa;margin-bottom:4px">絵文字を選んで末尾に追加</div>
         <div class="emoji-picker" id="modalEmojiPicker_${i}"></div>
         <div class="emoji-custom-row">
-          <input type="text" id="modalCustomEmoji_${i}" placeholder="その他" maxlength="4" style="font-size:16px">
+          <input type="text" id="modalCustomEmoji_${i}" placeholder="その他" maxlength="12" style="font-size:16px">
           <button class="btn btn-secondary btn-small" onclick="addCustomEmoji('modal',${i})">追加</button>
         </div>
         <div style="display:flex;gap:6px;margin-top:4px">
@@ -2043,13 +2043,40 @@ function copyUnreported() {
 // 追加の絵文字（マスタに登録のないものも保存）
 let extraEmojis = JSON.parse(localStorage.getItem('extraEmojis') || '[]');
 
+// 文字列から絵文字を「書記素単位」で抽出する。
+// 従来はコードポイント単位のmatchだったため、異体字セレクタ(U+FE0F)付きの絵文字
+// （❤️ ‼️ ⭐️ など）が分割されて壊れ、白黒のテキスト字形になったり表示されなくなっていた。
+function extractEmojis(str) {
+  try {
+    const out = [];
+    const seg = new Intl.Segmenter('ja', { granularity: 'grapheme' });
+    for (const { segment } of seg.segment(str || '')) {
+      if (/\p{Emoji_Presentation}|\p{Extended_Pictographic}/u.test(segment)) out.push(segment);
+    }
+    return out;
+  } catch (e) {
+    // Intl.Segmenter非対応環境向けフォールバック（従来方式）
+    return [...((str || '').match(/\p{Emoji_Presentation}|\p{Extended_Pictographic}/gu) || [])];
+  }
+}
+
+// 単一コードポイントで絵文字表示が既定でない文字（❤ ‼ ⭐ など）に
+// 異体字セレクタ(U+FE0F)を付けて、必ずカラー絵文字として表示させる
+function forceEmojiPresentation(e) {
+  if ([...e].length === 1 && /\p{Extended_Pictographic}/u.test(e) && !/\p{Emoji_Presentation}/u.test(e)) {
+    return e + '\uFE0F';
+  }
+  return e;
+}
+
 function getEmojiList() {
   // マスタ登録済み表示名から絵文字を抽出（使用頻度カウント）
-  const emojiRegex = /\p{Emoji_Presentation}|\p{Extended_Pictographic}/gu;
   const freq = {};
   campaigns.forEach(c => {
-    const found = [...(c.display.match(emojiRegex) || [])];
-    found.forEach(e => { freq[e] = (freq[e] || 0) + 1; });
+    extractEmojis(c.display).forEach(e => {
+      const fixed = forceEmojiPresentation(e);
+      freq[fixed] = (freq[fixed] || 0) + 1;
+    });
   });
   // ⚡を先頭固定
   const sorted = Object.entries(freq)
@@ -2075,6 +2102,7 @@ function renderEmojiPicker(containerId, targetInputId) {
 function insertEmoji(inputId, emoji) {
   const input = document.getElementById(inputId);
   if (!input) return;
+  emoji = forceEmojiPresentation(emoji); // 白黒字形にならないよう補正
   // 末尾に追加（重複は除く）
   const val = input.value.replace(/\s+$/, '');
   if (!val.endsWith(emoji)) input.value = val + emoji;
@@ -2165,7 +2193,7 @@ function renderMasterList() {
     <div class="master-item">
       <div class="mi-info">
         <div class="mi-name">${c.name}${nameCounts[normalizeName(c.name)] > 1 ? ' <span style="color:#ff9800;font-size:10px;font-weight:700">⚠️重複</span>' : ''}</div>
-        <div class="mi-display">${c.display}</div>
+        <div class="mi-display" onclick="editDisplay(${c.id})" style="cursor:pointer" title="タップで表示名を編集">${c.display} ✏️</div>
       </div>
       <div style="display:flex;flex-direction:column;gap:4px;align-items:flex-end;flex-shrink:0">
         <span class="mi-genre" onclick="cycleGenre(${c.id})" style="cursor:pointer" title="タップでジャンル変更">${genreLabel[c.genre] || c.genre} ▼</span>
@@ -2174,6 +2202,19 @@ function renderMasterList() {
       <button class="btn btn-danger btn-small" onclick="deleteCampaign(${c.id})">削除</button>
     </div>
   `).join('');
+}
+
+// 表示名をタップで編集（絵文字の付け直しなどに使う）
+function editDisplay(id) {
+  const c = campaigns.find(x => x.id === id);
+  if (!c) return;
+  const v = prompt('表示名を編集（絵文字含む）', c.display);
+  if (v === null) return;
+  const t = v.trim();
+  if (!t) return;
+  c.display = t;
+  save();
+  renderMasterList();
 }
 
 // ジャンルをタップで切り替え（スロット→パチンコ→両方→…）
