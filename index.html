@@ -1175,10 +1175,16 @@ function applyScheduleData(json, dateStr, appendMode, staffRaw) {
 
 function showUnknownModal(unknownItems) {
   const list = document.getElementById('unknownList');
-  list.innerHTML = unknownItems.map((item, i) => `
+  list.innerHTML = unknownItems.map((item, i) => {
+    const similar = findSimilarCampaigns(item.campaign);
+    const similarNote = similar.length
+      ? `<div style="font-size:11px;color:#ffb74d;margin-bottom:10px">🔎 似ているマスタ登録: ${similar.map(c => c.name).join(' / ')}<br><span style="color:#888">名前が近い別取材の可能性があります。同一取材ならマスタ側の表記を確認してください。</span></div>`
+      : '';
+    return `
     <div style="background:#0f0f1a;border:1px solid #2a2a4a;border-radius:8px;padding:12px;margin-bottom:10px">
       <div style="font-size:13px;font-weight:600;margin-bottom:2px">${item.hall}</div>
-      <div style="font-size:11px;color:#aaa;margin-bottom:10px">取材名: ${item.campaign}</div>
+      <div style="font-size:11px;color:#aaa;margin-bottom:${similar.length ? '4px' : '10px'}">取材名: ${item.campaign}</div>
+      ${similarNote}
       <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
         <label style="display:flex;align-items:center;gap:6px;cursor:pointer;margin:0">
           <input type="radio" name="unknown_${i}" value="exclude" checked> <span style="font-size:12px;color:#e94560">除外する</span>
@@ -1209,7 +1215,7 @@ function showUnknownModal(unknownItems) {
         </div>
       </div>
     </div>
-  `).join('');
+  `;}).join('');
   document.getElementById('unknownModal').style.display = 'block';
   // ジャンル・種別の選択状態を管理（種別は取材名から初期値を自動判定）
   window._ngGenres = unknownItems.map(() => 'slot');
@@ -1314,15 +1320,40 @@ function hallsMatch(a, b) {
   return ca === cb || ca.includes(cb) || cb.includes(ca);
 }
 
+// 部分一致の安全判定：片方がもう片方を含む場合でも、差分が「装飾記号だけ」のときに限り同一取材とみなす。
+// 例: 「【新台】クロロマスクH」⇔「クロロマスクH」→ 一致OK（差分は【新台】＝記号のみ）
+//     「クロロマスクHM」⇔「クロロマスクH」→ 一致NG（差分に英数字「M」が残る＝別取材の可能性）
+// 以前は単純な includes 判定だったため、「クロロマスクHM」が既存の「クロロマスクH」に
+// 吸収されてマスタ未登録警告が出ないバグがあった。その修正。
+function campaignNamesMatch(normA, normB) {
+  if (!normA || !normB) return false;
+  if (normA === normB) return true;
+  const longer = normA.length >= normB.length ? normA : normB;
+  const shorter = normA.length >= normB.length ? normB : normA;
+  if (!longer.includes(shorter)) return false;
+  const leftover = longer.replace(shorter, '');
+  // 差分に英数字・かな・カナ・漢字が1文字でも残っていれば「意味のある違い」→ 別取材とみなす
+  return !/[0-9a-z\u3040-\u30ff\u3400-\u9fff\uff66-\uff9f]/i.test(leftover);
+}
+
 function findCampaignByName(name) {
   const normInput = normalizeName(name);
   const exact = campaigns.find(c => normalizeName(c.name) === normInput);
   if (exact) return exact;
-  const partial = campaigns.find(c => {
-    const normMaster = normalizeName(c.name);
-    return normInput === normMaster || normInput.includes(normMaster) || normMaster.includes(normInput);
-  });
+  const partial = campaigns.find(c => campaignNamesMatch(normInput, normalizeName(c.name)));
   return partial || null;
+}
+
+// 未登録警告モーダル用：完全一致はしないが名前が近い（含む/含まれる）マスタを探す。
+// 「クロロマスクHM」に対して「クロロマスクH」を候補として提示し、
+// 誤って別取材として登録する／気づかず見逃すのを防ぐための参考情報。
+function findSimilarCampaigns(name) {
+  const n = normalizeName(name);
+  if (!n) return [];
+  return campaigns.filter(c => {
+    const m = normalizeName(c.name);
+    return m !== n && (n.includes(m) || m.includes(n));
+  }).slice(0, 3);
 }
 
 // スケジュール行・長瀬エントリから取材マスタを引く（ID照合 → 名前照合の順）。
@@ -1336,7 +1367,7 @@ function findCampaignForSchedule(s) {
     if (!s.campaign) return byId;
     const a = normalizeName(byId.name);
     const b = normalizeName(s.campaign);
-    if (a === b || a.includes(b) || b.includes(a)) return byId; // IDと名前が整合 → そのまま採用
+    if (campaignNamesMatch(a, b)) return byId; // IDと名前が整合 → そのまま採用
   }
   // IDが欠番、または別の取材を指している → 名前で引き直す
   const byName = s.campaign ? findCampaignByName(s.campaign) : null;
