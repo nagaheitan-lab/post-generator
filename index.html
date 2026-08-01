@@ -1320,6 +1320,24 @@ function hallsMatch(a, b) {
   return ca === cb || ca.includes(cb) || cb.includes(ca);
 }
 
+// ===== 他担当者でも除外しない例外設定 =====
+// 通常、担当者表で長瀬・自分以外の担当になっているホールはスケジュール登録から除外される。
+
+// ① 自分扱いの担当者名。担当者表の「担当者」欄（最終列）がこれらの場合は除外しない。
+//    ※取材名に「クロロ」が入っているだけの行は対象外。あくまで担当者欄で判定する。
+const OWN_STAFF_NAMES = ['藤森', 'クロロ'];
+
+// ② 担当が誰であっても必ず登録するホール（表記ゆれは正規化＋別名表で吸収）
+//    追加したいときはこの配列にホール名を足すだけでよい。
+const ALWAYS_REGISTER_HALLS = [
+  'よろこびの街100万ドル高田店',
+];
+
+// 担当に関係なく常に登録するホールかどうか
+function isAlwaysRegisterHall(hall) {
+  return ALWAYS_REGISTER_HALLS.some(h => hallsMatch(hall, h));
+}
+
 // 部分一致の安全判定：片方がもう片方を含む場合でも、差分が「装飾記号だけ」のときに限り同一取材とみなす。
 // 例: 「【新台】クロロマスクH」⇔「クロロマスクH」→ 一致OK（差分は【新台】＝記号のみ）
 //     「クロロマスクHM」⇔「クロロマスクH」→ 一致NG（差分に英数字「M」が残る＝別取材の可能性）
@@ -1396,8 +1414,8 @@ function processSchedule(appendMode) {
       const staff = cols[cols.length - 1].trim();
       if (staff.includes('長瀬')) {
         nagaseHalls.add(hall);
-      } else if (staff.includes('藤森')) {
-        // 藤森担当は自分扱い：除外せず通常どおりスケジュール登録する
+      } else if (OWN_STAFF_NAMES.some(n => n && staff.includes(n))) {
+        // 藤森・クロロ担当は自分扱い：除外せず通常どおりスケジュール登録する
       } else {
         nonNagaseHalls.add(hall);
       }
@@ -1423,9 +1441,10 @@ function processSchedule(appendMode) {
     // 除外キーワードチェック
     if (excludeKeywords.some(kw => kw && (campaign.includes(kw) || hall.includes(kw)))) return;
 
-    // 担当者表がある場合：長瀬・藤森以外の担当者のホールを除外
-    if (staffRaw && nonNagaseHalls.size > 0) {
-      // 担当者表に載っていて、かつ長瀬・藤森担当でないホールは除外（別名対応表＋正規化で照合）
+    // 担当者表がある場合：長瀬・自分（藤森／クロロ）以外の担当者のホールを除外
+    // ただし常時登録ホールは、他担当であっても除外しない
+    if (staffRaw && nonNagaseHalls.size > 0 && !isAlwaysRegisterHall(hall)) {
+      // 担当者表に載っていて、かつ長瀬・自分担当でないホールは除外（別名対応表＋正規化で照合）
       const isNonNagase = [...nonNagaseHalls].some(h => hallsMatch(hall, h));
       if (isNonNagase) return;
     }
@@ -2087,12 +2106,8 @@ function copyUnreported() {
   const unreported = todaySchedule.filter(s => !s.allDone)
     .sort((a, b) => (a.hall || '').localeCompare(b.hall || '', 'ja'));
   if (!unreported.length) return;
-  const text = '【未報告ホール確認依頼】\n'
-    + unreported.map(s => {
-        const c = findCampaignForSchedule(s);
-        return `・${s.hall}（${c ? c.display : s.campaign}）`;
-      }).join('\n')
-    + '\n\n上記ホールのポストがまだ確認できていません。ご確認をお願いいたします。';
+  // コピーするのはホール名のみ（見出し・取材名・依頼文は付けない）
+  const text = unreported.map(s => s.hall).join('\n');
   navigator.clipboard.writeText(text).then(() => {
     const el = document.getElementById('copyUnreportedSuccess');
     el.style.display = 'block';
