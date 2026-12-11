@@ -377,6 +377,28 @@ select option { background: #1a1a2e; }
           <input type="number" id="editPachinko" placeholder="不要なら空" oninput="recalcCount()">
         </div>
       </div>
+      <div id="visitEditRow" style="display:none;margin-bottom:10px">
+        <p class="section-note">🧚 来店系テンプレ（エンジェル・フェアリー・アマテラス）用の項目です。人数は換算表ではなく、「約」つきは10の位へ切り上げ・「約」なしは実数で載ります。</p>
+        <div style="display:flex;gap:8px">
+          <div style="flex:1">
+            <label style="font-size:11px">抽選・朝の人数</label>
+            <input type="number" id="editLottery" placeholder="例：139">
+          </div>
+          <div style="flex:1">
+            <label style="font-size:11px">時刻（時）</label>
+            <input type="number" id="editHour" min="0" max="23" placeholder="空欄＝今の時刻">
+          </div>
+          <div style="flex:1">
+            <label style="font-size:11px">時間帯</label>
+            <select id="editBand">
+              <option value="auto">自動</option>
+              <option value="morning">午前・1回目</option>
+              <option value="day">昼〜16時・2回目</option>
+              <option value="evening">16時以降</option>
+            </select>
+          </div>
+        </div>
+      </div>
       <div class="info-row"><span>スロット公表</span><span class="highlight" id="slotPublicEdit">—</span></div>
       <div class="info-row"><span>パチンコ公表</span><span class="highlight" id="pachinkoPublicEdit">—</span></div>
       <hr class="divider">
@@ -565,7 +587,7 @@ select option { background: #1a1a2e; }
 
 <script>
 // ========== 定数・データ ==========
-const APP_VERSION = '2026-07-04k'; // 端末間のバージョン確認用（マスタタブ下部に表示）
+const APP_VERSION = '2026-12-11b'; // 端末間のバージョン確認用（マスタタブ下部に表示）
 const CONVERSION_TABLE = [
   [1,10],[11,20],[21,30],[31,40],[41,50],[51,70],[61,80],[71,90],
   [81,100],[91,110],[101,120],[111,130],[121,140],[131,150],[141,160],
@@ -1542,6 +1564,10 @@ JSONのみ返してください：
   "matched_schedule_id": 上記【当日スケジュール】に記載された「ID:」の番号（最も近いホールのもの）またはnull,
   "slot_count": スロット遊技人数の実数またはnull,
   "pachinko_count": パチンコ遊技人数の実数またはnull,
+  "lottery_count": 抽選人数（朝の抽選・来店・並びに参加した人数）の実数。「調査なし」や記載なしはnull,
+  "report_hour": 報告文に稼働状況などの時刻が書かれていれば、その「時」だけの数値（例：13:30なら13）。なければnull,
+  "report_round": 見出しが「報告①」「1回目」なら1、「報告②」「2回目」なら2。なければnull,
+  "hot_machines": ["「特に出ていた機種」など、出玉が良いと明記された機種（上から最大3つ。なければ空配列）"],
   "machines": ["高稼働機種1", "機種2", ...],
   "slot_machines": ["スロットの高稼働機種", ...],
   "pachinko_machines": ["パチンコの高稼働機種", ...],
@@ -1575,10 +1601,10 @@ JSONのみ返してください：
 - 同じホールからすでに報告がある場合
 
 【重要・除外ルール】
-- 報告文に「抽選人数」「一般入場人数」が含まれていても、それらは完全に無視してください。
+- 報告文に「抽選」の人数があれば lottery_count にその数値を入れるだけにしてください（一般・合計の人数は足さない。他の判定には一切使わないこと）。「一般入場人数」は完全に無視してください。
 - 「抽選人数」「一般入場人数」の合計が「遊技人口（遊技人数）」と一致するかどうかのチェックは一切行わないでください。
 - これらの不一致をエラーや警告として絶対に報告しないでください（errors・warningsに含めないこと）。
-- 使用するのはスロット遊技人数・パチンコ遊技人数のみです。`;
+- 稼働人数として使用するのはスロット遊技人数・パチンコ遊技人数のみです。`;
 
   try {
     // 解析は最大2回試行。報告文にパチンコ/スロットの記載があるのに解析結果から
@@ -1660,6 +1686,17 @@ JSONのみ返してください：
     // 人数セット
     if (data.slot_count) document.getElementById('editSlot').value = data.slot_count;
     if (data.pachinko_count) document.getElementById('editPachinko').value = data.pachinko_count;
+    // 来店系テンプレ用の追加項目（抽選人数・報告の時刻・報告回・特に出ていた機種）
+    lotteryCount = parseInt(data.lottery_count) || null;
+    const rh = parseInt(data.report_hour);
+    reportHour = (rh >= 0 && rh <= 23) ? rh : null;
+    reportRound = [1, 2].includes(parseInt(data.report_round)) ? parseInt(data.report_round) : null;
+    hotMachines = (data.hot_machines || []).filter(Boolean).slice(0, 3);
+    highMachineCount = (data.machines || []).length;
+    visitChoice = {}; visitAvoid = {};
+    document.getElementById('editLottery').value = lotteryCount || '';
+    document.getElementById('editHour').value = reportHour === null ? '' : reportHour;
+    document.getElementById('editBand').value = 'auto';
     recalcCount();
 
     // セーフティネット：報告文にパチンコ/スロットの記載がありそうなのに、解析結果から
@@ -1682,10 +1719,7 @@ JSONのみ返してください：
     }
 
     // ポスト生成（対象ごとに1件ずつ）
-    const posts = targets.map(si => {
-      const camp = findCampaignForSchedule(si);
-      return composePost(si ? si.hall : data.hall, camp, si, data.slot_count, data.pachinko_count);
-    });
+    const posts = composeAllPosts(targets, data.hall, data.slot_count, data.pachinko_count);
     renderPosts(posts);
 
   } catch(e) {
@@ -1719,6 +1753,375 @@ function insertLineBreakMark(inputId) {
   input.value = input.value.slice(0, start) + '⏎' + input.value.slice(end);
   input.focus();
   try { input.setSelectionRange(start + 1, start + 1); } catch(_) {}
+}
+
+// ========== 来店系取材の専用テンプレート（エンジェル・フェアリー・アマテラス） ==========
+// 対象の取材は共通テンプレ（「現場の状況をリポートします📸」〜）を使わず、時間帯で絞った
+// 専用テンプレの中からランダムに1案を選んで出す。ルール：
+//  ・人数：「約」つきは10の位へ切り上げ、「約」なしは報告の実数（換算表は使わない）
+//  ・時刻：分は切り捨て（13:30→「13時」）。報告文に時刻があればそれ、なければ今の時刻
+//  ・高稼働機種は3機種まで。「〇〇、〇〇、〇〇などが高稼働で」と書く
+//  ・高稼働機種の報告が1〜3機種しかないときは「どのコーナーも〜」の案（crowd:true）を使わない
+//  ・必要な情報（needs）が報告にない案は使わない
+//  ・同じ店舗で複数の取材があるときは、別々の案を使う
+//  ・文字数（280）を超えても抽選からは外さない（文字数は参考表示のみ）
+// v: hall=ホール名 / event=取材名 / hour=時 / lottery=抽選人数 / cnt=稼働人数（実数）
+//    about=稼働人数（10の位へ切り上げ） / genre=スロット|パチンコ
+//    hi=「A、B、Cなどが」（高稼働機種） / hot=特に出ていた機種の先頭 / hot3=同・最大3つ / tag=ハッシュタグ行
+const VISIT_TEMPLATE_SETS = [
+  {
+    key: 'angel-fairy', // クロロエンジェル来店・クロロフェアリー来店 兼用
+    match: name => /エンジェル|フェアリー/.test(name),
+    bands: {
+      morning: { label: '午前中', list: [
+        { needs: ['lottery'], crowd: true, text: v =>
+`こんにちわー☀️🐰💕
+今日は${v.hall}さんでの${v.event}です！
+
+朝の来店は【${v.lottery}名】様が集合していて大盛況でした〜！
+現在はどのコーナーも大賑わい！皆さん楽しそうにご遊技されていました✨
+
+この後も閉店まで、まだまだ盛り上がりそうですね♪
+
+PR` },
+        { needs: ['lottery'], text: v =>
+`おはようございます☀️
+本日${v.event}✨️
+
+${v.hall}さんの抽選には【${v.lottery}名】様がご参加くださいました！
+
+既に店内は大盛り上がり🔥これからの展開にも期待が持てます🥰
+
+PR` },
+        { needs: ['lottery'], text: v =>
+`おはようございます🌞
+今日は${v.hall}さんでの${v.event}です！
+
+抽選には【${v.lottery}名】様が集合✨
+午前中から熱気に包まれていて、私までテンション上がっちゃいます☺️
+
+PR` },
+      ] },
+      day: { label: '昼〜16時', list: [
+        { needs: ['cnt'], text: v =>
+`こんにちわー🐰💕
+今日は${v.hall}さんでの${v.event}です！
+
+${v.hour}時の店内を探検してきました🐾✨
+${v.hall}さんはまだまだ熱気ムンムン🔥
+
+現在の${v.genre}コーナーの遊技人数${v.cnt}名様と全体が盛り上がっていて、順調に出玉を伸ばしているお客様も目立っています💓
+
+この後もまだまだチャンスがありそうですね♪
+
+PR` },
+        { needs: ['cnt'], crowd: true, text: v =>
+`こんにちわ～🐶☀️
+本日${v.hall}さんに${v.event}でお邪魔しております💓
+
+${v.hour}時の${v.genre}ご遊技人数約${v.about}名様！
+現在はどのコーナーも大賑わい！
+
+皆さん楽しそうにご遊技されていました✨
+この後もまだまだチャンスがありそうですね♪
+
+PR` },
+        { needs: ['cnt', 'hi'], text: v =>
+`こんにちはー🥰
+本日は${v.hall}さんに${v.event}でお邪魔しております🫡
+
+${v.hour}時の${v.genre}ご遊技人数約${v.about}名様🎉
+${v.hi}高稼働で調子良さそう😃
+
+この後もまだまだチャンスがありそうですね♪
+
+PR` },
+      ] },
+      evening: { label: '16時以降', list: [
+        { needs: ['cnt'], text: v =>
+`ただいま${v.hour}時のホール状況をお届けします🎤✨
+本日${v.hall}さんは大盛況となっております！🔥
+
+現在の${v.genre}コーナーの遊技人数${v.cnt}名様と全体が盛り上がっていて、順調に出玉を伸ばしているお客様も目立っています💓
+
+この後もまだまだ♪閉店まで目が離せませんね🫡
+
+PR` },
+        { needs: ['cnt'], text: v =>
+`こんばんは〜♪
+ただいま${v.hour}時のホール状況をお届けします🎤✨
+
+本日${v.hall}さんは、${v.event}で大盛況となっております！🔥
+
+現在の${v.genre}コーナーの遊技人数${v.cnt}名様と全体が盛り上がっていて、順調に出玉を伸ばしているお客様も目立っています💓
+
+この後もまだまだチャンスがありそうですね♪
+
+PR` },
+        { needs: ['hot'], crowd: true, text: v =>
+`こんばんわー🥰
+${v.hour}時のホールは大盛況🔥
+
+${v.hall}さんの店内はどのコーナーも盛り上がっていて、特に${v.hot}が絶好調です！
+
+お客様の笑顔がとっても素敵でした☺️
+この後もまだまだチャンスがありそうですね♪
+
+PR` },
+      ] },
+    }
+  },
+  {
+    key: 'amaterasu', // クロロ★アマテラス来店（1開催2回：朝一／15時頃）
+    match: name => /アマテラス/.test(name),
+    bands: {
+      morning: { label: '1回目（朝）', list: [
+        { needs: ['lottery'], text: v =>
+`おはようございます☀️
+本日${v.event}✨️
+
+${v.hall}さんの抽選には【${v.lottery}名】様がご参加くださいました！
+朝からわくわくした空気でいっぱいです🥰
+
+${v.tag}` },
+        { needs: ['lottery'], text: v =>
+`おはようございます🐰💕
+今日は${v.hall}さんでの${v.event}です！
+
+抽選には【${v.lottery}名】様が参加されました✨
+開店からの盛り上がりが楽しみです〜🌸
+
+${v.tag}` },
+        { needs: ['lottery'], text: v =>
+`おはようございます🌸
+${v.hall}さんにて${v.event}開催です✨
+
+朝の抽選には【${v.lottery}名】様にお集まりいただきました。
+この後の店内状況もレポートしますね☺️
+
+${v.tag}` },
+        { needs: ['lottery'], text: v =>
+`おはようございます🌞
+今日は${v.hall}さんでの${v.event}です！
+
+抽選には【${v.lottery}名】様が集合✨
+朝から熱気に包まれていて、私までテンション上がっちゃいます☺️
+
+${v.tag}` },
+        { needs: ['lottery'], text: v =>
+`おはようございます🐶☀️
+${v.hall}さんの抽選に【${v.lottery}名】様！
+
+みなさんのワクワクした表情がとっても印象的でした💓
+今日の${v.event}、私も全力でレポートしますね✍️
+
+${v.tag}` },
+        { needs: ['lottery'], text: v =>
+`おっはようございます☀️🐰💕
+今日は${v.hall}さんでの${v.event}です！
+
+朝から【${v.lottery}名】様が集合していて大盛況〜！
+今日一日の盛り上がりをしっかりレポートします📸✨
+
+${v.tag}` },
+      ] },
+      day: { label: '2回目（15時頃）', list: [
+        { needs: [], text: v =>
+`ただいま${v.hour}時のホール状況をお届けします🎤✨
+${v.hall}さんは午後も大盛況！🔥
+
+${v.hi ? `${v.hi}高稼働で` : `特に${v.genre}コーナーが盛り上がっていて`}、順調に出玉を伸ばしているお客様も目立っています💓
+
+この後もまだまだチャンスがありそうですね♪
+
+${v.tag}` },
+        { needs: ['hot'], crowd: true, text: v =>
+`${v.hour}時の店内をチェックしてきました👀💕
+${v.hall}さん、どのコーナーも大賑わい！
+
+特に${v.hot}は出玉感もあって、皆さん楽しそうにご遊技されていました✨
+
+この後もまだまだチャンスがありそうですね♪
+
+${v.tag}` },
+        { needs: ['hot3'], text: v =>
+`${v.hour}時の店内をチェックしてきました👀💕
+午後の店内レポートです☕️
+
+${v.hall}さんは引き続き高稼働で、${v.genre}コーナーを中心に盛り上がりが見られます✨
+${v.hot3}からも大台突破台が👏
+
+お客様の笑顔があふれる素敵な雰囲気でした☺️
+この後もまだまだチャンスがありそうですね♪
+
+${v.tag}` },
+        { needs: ['hot'], crowd: true, text: v =>
+`${v.hour}時のホールは大盛況🔥
+
+${v.hall}さんの店内はどのコーナーも盛り上がっていて、特に${v.hot}が絶好調です！
+
+お客様の笑顔がとっても素敵でした☺️
+この後もまだまだチャンスがありそうですね♪
+
+${v.tag}` },
+        { needs: ['hot'], text: v =>
+`${v.hour}時の店内を探検してきました🐾✨
+${v.hall}さんはまだまだ熱気ムンムン🔥
+
+特に${v.hot}は出玉感たっぷりで、私までドキドキしちゃいました💓
+
+この後もまだまだチャンスがありそうですね♪
+
+${v.tag}` },
+      ] },
+    }
+  },
+];
+
+// 来店系テンプレ用の状態（AI解析または手動編集欄の値）
+let lotteryCount = null;    // 抽選・朝の人数（実数）
+let reportHour = null;      // 報告文に書かれた時刻の「時」。null なら今の時刻を使う
+let reportRound = null;     // アマテラスの報告回（1 or 2）。null なら時刻で判定
+let hotMachines = [];       // 「特に出ていた機種」（最大3）
+let highMachineCount = 0;   // 報告された高稼働機種の総数（「どのコーナーも」案の可否判定用）
+let visitChoice = {};       // 取材ごとに選ばれた案の番号（再生成しても同じ案を保つ）
+let visitAvoid = {};        // 「別の案にする」で外す案の番号
+let visitUsed = {};         // 1回の生成の中で、同じ店舗の別取材が使った案（重複回避用）
+
+// 取材が来店系テンプレの対象なら、そのテンプレセットを返す（対象外は null）。
+// マスタの取材名で判定し、マスタ未登録ならスケジュールの取材名で判定する。
+function visitTemplateSet(campaign, scheduleItem) {
+  const name = (campaign && campaign.name) || (scheduleItem && scheduleItem.campaign) || '';
+  if (!name) return null;
+  return VISIT_TEMPLATE_SETS.find(t => t.match(name)) || null;
+}
+
+// スケジュール登録の取材名から S／P を読む（「〜Ｓ来店」「〜Ｐ来店」「〜P」）。読めなければ ''。
+function visitLetter(name) {
+  const n = (name || '').normalize('NFKC').replace(/⏎/g, '').replace(/\s*[（(][^（()）]*[)）]\s*$/, '');
+  const m = n.match(/([SP])\s*来店/i) || n.match(/([SP])\s*$/i);
+  return m ? m[1].toUpperCase() : '';
+}
+
+// 本文に入れる取材名。エンジェル・フェアリーは登録名の全角英数字を半角にそろえる（Ｓ→S）。
+// アマテラスはテンプレどおり「アマテラスS来店」とする。
+function visitEventName(set, name) {
+  const letter = visitLetter(name);
+  if (set.key === 'amaterasu') return `アマテラス${letter}来店`;
+  let n = (name || '').replace(/⏎/g, '')
+    .replace(/[Ａ-Ｚａ-ｚ０-９]/g, ch => String.fromCharCode(ch.charCodeAt(0) - 0xFEE0))
+    .replace(/\s*[（(][^（()）]*[)）]\s*$/, '')
+    .trim();
+  if (!/来店/.test(n)) n += '来店';
+  return n;
+}
+
+// 時間帯の決定。エンジェル・フェアリー：〜12時／12〜16時／16時〜。アマテラス：1回目（朝）／2回目。
+// 手動編集欄の「時間帯」が自動以外ならそれを優先する。
+function visitBandKey(set, hour) {
+  const sel = document.getElementById('editBand');
+  let key = sel && sel.value !== 'auto' ? sel.value : null;
+  if (!key) {
+    if (set.key === 'amaterasu' && reportRound) key = reportRound === 1 ? 'morning' : 'day';
+    else key = hour < 12 ? 'morning' : (hour < 16 ? 'day' : 'evening');
+  }
+  if (!set.bands[key]) key = 'day'; // アマテラスは16時以降も2回目の案を使う
+  return key;
+}
+
+// 来店系テンプレのポストを1件組み立てて返す。
+function composeVisitPost(set, hall, campaign, scheduleItem, slotActual, pachinkoActual) {
+  const name = (scheduleItem && scheduleItem.campaign) || (campaign && campaign.name) || '';
+  const hour = reportHour !== null ? reportHour : new Date().getHours();
+  const bandKey = visitBandKey(set, hour);
+  const band = set.bands[bandKey];
+
+  // S／P はスケジュール登録の取材名から。読めなければマスタのジャンル（「両方」は報告のある方）。
+  const letter = visitLetter(name) || visitLetter(campaign && campaign.name);
+  const genre = campaign ? campaign.genre : 'slot';
+  const usePachinko = letter ? letter === 'P'
+    : (genre === 'pachinko' || (genre === 'both' && !slotActual && !!pachinkoActual));
+  const actual = parseInt(usePachinko ? pachinkoActual : slotActual) || null;
+
+  // 高稼働機種（3機種まで）。S／Pの振り分けがあればその側、なければ全体。手動編集後は編集欄の機種。
+  const typed = usePachinko ? pachinkoMachines : slotMachines;
+  const hiAll = machinesEdited ? machines : (typed.length ? typed : machines);
+  const hi = hiAll.slice(0, 3);
+  const hiCount = machinesEdited ? machines.length : (typed.length ? typed.length : highMachineCount);
+  const hot = hotMachines.length ? hotMachines : hi.slice(0, 1);
+
+  const v = {
+    hall: hall || '',
+    event: visitEventName(set, name),
+    hour: String(hour),
+    lottery: lotteryCount,
+    cnt: actual,
+    about: actual ? Math.ceil(actual / 10) * 10 : null,
+    genre: usePachinko ? 'パチンコ' : 'スロット',
+    hi: hi.length ? hi.join('、') + (hi.length > 1 ? 'などが' : 'が') : '',
+    hot: hot[0] || '',
+    hot3: hotMachines.slice(0, 3).join('、'),
+    tag: `#${(hall || '').replace(/[^\p{L}\p{N}_]/gu, '')} #アマテラス #PR`
+  };
+  const has = k => v[k] !== null && v[k] !== undefined && v[k] !== '';
+
+  // 使える案を絞る：情報がそろっていること／高稼働機種が1〜3機種なら「どのコーナーも」案は除外
+  const fewMachines = hiCount >= 1 && hiCount <= 3;
+  const all = band.list.map((_, i) => i);
+  let pool = all.filter(i => band.list[i].needs.every(has) && !(band.list[i].crowd && fewMachines));
+  let missing = false;
+  if (!pool.length) { pool = all.filter(i => !(band.list[i].crowd && fewMachines)); missing = true; }
+  if (!pool.length) pool = all;
+
+  // 同じ店舗の別取材が使った案・「別の案にする」で外した案を避ける（他に候補がある場合のみ）
+  const key = `${scheduleItem ? scheduleItem.id : 'x'}|${set.key}|${bandKey}`;
+  const usedKey = `${normalizeHall(hall)}|${set.key}|${bandKey}`;
+  const used = visitUsed[usedKey] || (visitUsed[usedKey] = []);
+  const poolSize = pool.length;
+  let pick = pool.filter(i => !used.includes(i));
+  if (!pick.length) pick = pool;
+  if (pick.length > 1 && visitAvoid[key] !== undefined) pick = pick.filter(i => i !== visitAvoid[key]);
+  let idx = visitChoice[key];
+  if (idx === undefined || !pick.includes(idx)) idx = pick[Math.floor(Math.random() * pick.length)];
+  visitChoice[key] = idx;
+  used.push(idx);
+
+  const shown = Object.assign({}, v);
+  band.list[idx].needs.forEach(k => { if (!has(k)) shown[k] = '??'; });
+  const post = band.list[idx].text(shown);
+  const weight = postWeight(post);
+  const circled = ['①', '②', '③', '④', '⑤', '⑥'];
+  return {
+    post, weight,
+    over: false, // 来店系テンプレは280を超えてもそのまま出す（文字数は参考表示）
+    dropped: 0,
+    visit: true, missing: missing || /\?\?/.test(post), poolSize, choiceKey: key, tplIndex: idx,
+    note: `来店系テンプレ：${band.label} ${circled[idx] || idx + 1}（候補${poolSize}案）${weight > POST_MAX_WEIGHT ? '／280超' : ''}`,
+    displayName: v.event, hall,
+    id: scheduleItem ? scheduleItem.id : null
+  };
+}
+
+// 対象の取材すべてのポストを組み立てる。来店系テンプレ対象は専用テンプレ、それ以外は従来どおり。
+function composeAllPosts(targets, hallFallback, slotActual, pachinkoActual) {
+  visitUsed = {};
+  return targets.map(si => {
+    const camp = findCampaignForSchedule(si);
+    const hall = si ? si.hall : hallFallback;
+    const set = visitTemplateSet(camp, si);
+    return set
+      ? composeVisitPost(set, hall, camp, si, slotActual, pachinkoActual)
+      : composePost(hall, camp, si, slotActual, pachinkoActual);
+  });
+}
+
+// 「🎲 別の案にする」：その取材だけ、今の案以外から引き直す
+function redrawVisitPost(idx) {
+  const p = currentPosts[idx];
+  if (!p || !p.visit) return;
+  visitAvoid[p.choiceKey] = p.tplIndex;
+  delete visitChoice[p.choiceKey];
+  regenPost();
 }
 
 function composePost(hall, campaign, scheduleItem, slotActual, pachinkoActual) {
@@ -1809,6 +2212,9 @@ function renderPosts(list) {
     const countClass = p.over ? 'char-count over' : 'char-count';
     const dropNote = p.dropped ? `（機種${p.dropped}件は文字数調整で省略）` : '';
     const overNote = p.over ? ' ⚠️上限オーバー' : '';
+    const visitNote = p.visit ? `<div class="char-count${p.missing ? ' over' : ''}">${escapeHtml(p.note)}${p.missing ? ' ⚠️未入力の項目（??）があります。手動編集で入力して再生成してください。' : ''}</div>` : '';
+    const redrawBtn = (p.visit && p.poolSize > 1)
+      ? `<button class="btn btn-secondary" onclick="redrawVisitPost(${idx})">🎲 別の案にする</button>` : '';
     const doneBtn = p.id
       ? `<button class="btn btn-success" id="doneBtn_${idx}" onclick="markPostDone(${p.id}, ${idx})" ${posted ? 'disabled' : ''}>${posted ? '✅ ポスト済み' : '✅ この取材をポスト済みにする'}</button>`
       : '';
@@ -1816,7 +2222,9 @@ function renderPosts(list) {
       ${heading}
       <div class="result-box" id="postBox_${idx}">${escapeHtml(p.post)}</div>
       <div class="${countClass}">文字数(X基準): ${p.weight} / ${POST_MAX_WEIGHT}${overNote} ${dropNote}</div>
+      ${visitNote}
       <button class="btn btn-primary" onclick="copyPostText(${idx})">📋 コピーする</button>
+      ${redrawBtn}
       <div class="success-msg" id="copySuccess_${idx}">✅ コピーしました！</div>
       ${doneBtn}
     </div>`;
@@ -1831,6 +2239,10 @@ function renderPosts(list) {
     });
     noteEl.style.display = allNoMach ? 'block' : 'none';
   }
+
+  // 来店系テンプレの取材が含まれるときだけ、専用の入力欄を出す
+  const visitRow = document.getElementById('visitEditRow');
+  if (visitRow) visitRow.style.display = list.some(p => p.visit) ? 'block' : 'none';
 
   document.getElementById('resultSection').style.display = 'block';
   document.getElementById('resultSection').scrollIntoView({ behavior: 'smooth' });
@@ -1867,10 +2279,11 @@ function regenPost() {
   const slotActual = parseInt(document.getElementById('editSlot').value) || null;
   const pachinkoActual = parseInt(document.getElementById('editPachinko').value) || null;
   const targets = currentTargets.length ? currentTargets : [null];
-  const posts = targets.map(si => {
-    const camp = findCampaignForSchedule(si);
-    return composePost(si ? si.hall : currentPostHall, camp, si, slotActual, pachinkoActual);
-  });
+  lotteryCount = parseInt(document.getElementById('editLottery').value) || null;
+  const eh = parseInt(document.getElementById('editHour').value);
+  reportHour = (eh >= 0 && eh <= 23) ? eh : null;
+  if (machinesEdited) highMachineCount = machines.length;
+  const posts = composeAllPosts(targets, currentPostHall, slotActual, pachinkoActual);
   renderPosts(posts);
 }
 
@@ -1936,6 +2349,12 @@ function clearPostTab() {
   // 手動編集（人数・機種）をリセット
   document.getElementById('editSlot').value = '';
   document.getElementById('editPachinko').value = '';
+  document.getElementById('editLottery').value = '';
+  document.getElementById('editHour').value = '';
+  document.getElementById('editBand').value = 'auto';
+  lotteryCount = null; reportHour = null; reportRound = null;
+  hotMachines = []; highMachineCount = 0;
+  visitChoice = {}; visitAvoid = {};
   machines = [];
   slotMachines = [];
   pachinkoMachines = [];
