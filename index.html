@@ -378,7 +378,7 @@ select option { background: #1a1a2e; }
         </div>
       </div>
       <div id="visitEditRow" style="display:none;margin-bottom:10px">
-        <p class="section-note">🧚 来店系テンプレ（エンジェル・フェアリー・アマテラス）用の項目です。人数は換算表ではなく、「約」つきは10の位へ切り上げ・「約」なしは実数で載ります。</p>
+        <p class="section-note">🧚 来店系テンプレ（エンジェル・フェアリー・アマテラス）用の項目です。遊技人数は通常の取材と同じ換算表の公表値で載ります。抽選・朝の人数は実数のまま載ります。</p>
         <div style="display:flex;gap:8px">
           <div style="flex:1">
             <label style="font-size:11px">抽選・朝の人数</label>
@@ -587,7 +587,7 @@ select option { background: #1a1a2e; }
 
 <script>
 // ========== 定数・データ ==========
-const APP_VERSION = '2026-12-11b'; // 端末間のバージョン確認用（マスタタブ下部に表示）
+const APP_VERSION = '2026-12-16a'; // 端末間のバージョン確認用（マスタタブ下部に表示）
 const CONVERSION_TABLE = [
   [1,10],[11,20],[21,30],[31,40],[41,50],[51,70],[61,80],[71,90],
   [81,100],[91,110],[101,120],[111,130],[121,140],[131,150],[141,160],
@@ -1758,15 +1758,16 @@ function insertLineBreakMark(inputId) {
 // ========== 来店系取材の専用テンプレート（エンジェル・フェアリー・アマテラス） ==========
 // 対象の取材は共通テンプレ（「現場の状況をリポートします📸」〜）を使わず、時間帯で絞った
 // 専用テンプレの中からランダムに1案を選んで出す。ルール：
-//  ・人数：「約」つきは10の位へ切り上げ、「約」なしは報告の実数（換算表は使わない）
+//  ・遊技人数：「約」つき・なしのどちらも、通常の調査隊と同じ換算表（convertCount）の公表値を載せる
+//  ・抽選・朝の人数：報告の実数のまま
 //  ・時刻：分は切り捨て（13:30→「13時」）。報告文に時刻があればそれ、なければ今の時刻
 //  ・高稼働機種は3機種まで。「〇〇、〇〇、〇〇などが高稼働で」と書く
 //  ・高稼働機種の報告が1〜3機種しかないときは「どのコーナーも〜」の案（crowd:true）を使わない
 //  ・必要な情報（needs）が報告にない案は使わない
 //  ・同じ店舗で複数の取材があるときは、別々の案を使う
 //  ・文字数（280）を超えても抽選からは外さない（文字数は参考表示のみ）
-// v: hall=ホール名 / event=取材名 / hour=時 / lottery=抽選人数 / cnt=稼働人数（実数）
-//    about=稼働人数（10の位へ切り上げ） / genre=スロット|パチンコ
+// v: hall=ホール名 / event=取材名 / hour=時 / lottery=抽選人数（実数） / cnt=遊技人数（換算表の公表値）
+//    about=同じく公表値（「約」つきの文面用） / genre=スロット|パチンコ
 //    hi=「A、B、Cなどが」（高稼働機種） / hot=特に出ていた機種の先頭 / hot3=同・最大3つ / tag=ハッシュタグ行
 const VISIT_TEMPLATE_SETS = [
   {
@@ -2055,8 +2056,8 @@ function composeVisitPost(set, hall, campaign, scheduleItem, slotActual, pachink
     event: visitEventName(set, name),
     hour: String(hour),
     lottery: lotteryCount,
-    cnt: actual,
-    about: actual ? Math.ceil(actual / 10) * 10 : null,
+    cnt: convertCount(actual),
+    about: convertCount(actual),
     genre: usePachinko ? 'パチンコ' : 'スロット',
     hi: hi.length ? hi.join('、') + (hi.length > 1 ? 'などが' : 'が') : '',
     hot: hot[0] || '',
