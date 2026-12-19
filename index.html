@@ -587,7 +587,7 @@ select option { background: #1a1a2e; }
 
 <script>
 // ========== 定数・データ ==========
-const APP_VERSION = '2026-12-19a'; // 端末間のバージョン確認用（マスタタブ下部に表示）
+const APP_VERSION = '2026-12-19b'; // 端末間のバージョン確認用（マスタタブ下部に表示）
 const CONVERSION_TABLE = [
   [1,10],[11,20],[21,30],[31,40],[41,50],[51,70],[61,80],[71,90],
   [81,100],[91,110],[101,120],[111,130],[121,140],[131,150],[141,160],
@@ -787,6 +787,7 @@ let selectedKind = 'chosatai'; // 取材種別（chosatai=調査隊/機種あり
 let currentHallId = null;
 let currentTargets = [];   // 生成中ポストの対象スケジュール（同一ホール複数取材に対応）
 let currentPostHall = '';  // スケジュール未一致時のホール名
+let simplePostOverride = false; // 報告文・AIが読んだホール名がグランドグループなら true
 let currentPosts = [];     // 直近に生成した各ポストの情報
 let slotMachines = [];      // スロット取材用の機種（報告文の【スロット】区分）
 let pachinkoMachines = [];  // パチンコ取材用の機種（報告文の【パチンコ】区分）
@@ -1719,6 +1720,8 @@ JSONのみ返してください：
     }
 
     // ポスト生成（対象ごとに1件ずつ）
+    simplePostOverride = false;
+    simplePostOverride = isSimplePostHall(data.hall) || isSimplePostHall(lineText);
     const posts = composeAllPosts(targets, data.hall, data.slot_count, data.pachinko_count);
     renderPosts(posts);
 
@@ -2109,10 +2112,11 @@ function composeAllPosts(targets, hallFallback, slotActual, pachinkoActual) {
   return targets.map(si => {
     const camp = findCampaignForSchedule(si);
     const hall = si ? si.hall : hallFallback;
-    const set = isSimplePostHall(hall) ? null : visitTemplateSet(camp, si);
+    const simple = simplePostOverride || isSimplePostHall(hall);
+    const set = simple ? null : visitTemplateSet(camp, si);
     return set
       ? composeVisitPost(set, hall, camp, si, slotActual, pachinkoActual)
-      : composePost(hall, camp, si, slotActual, pachinkoActual);
+      : composePost(hall, camp, si, slotActual, pachinkoActual, simple);
   });
 }
 
@@ -2153,7 +2157,7 @@ function displayNameFor(campaign, inputName) {
   return display.replace(SP_TOKEN_RE, inTok);
 }
 
-function composePost(hall, campaign, scheduleItem, slotActual, pachinkoActual) {
+function composePost(hall, campaign, scheduleItem, slotActual, pachinkoActual, forceSimple) {
   const today = new Date();
   const dateStr = `${today.getMonth()+1}/${today.getDate()}`;
   const timeType = getTimeType();
@@ -2165,7 +2169,7 @@ function composePost(hall, campaign, scheduleItem, slotActual, pachinkoActual) {
 
   const genre = campaign ? campaign.genre : 'slot';
   const displayName = displayForPost(displayNameFor(campaign, scheduleItem ? scheduleItem.campaign : ''));
-  const simple = isSimplePostHall(hall); // グランドグループ：客数とPRだけの簡易形式
+  const simple = !!forceSimple || isSimplePostHall(hall); // グランドグループ：客数とPRだけの簡易形式
 
   let counterLine = '';
   if (genre === 'slot') {
@@ -2395,6 +2399,7 @@ function clearPostTab() {
   currentTargets = [];
   currentPosts = [];
   currentPostHall = '';
+  simplePostOverride = false;
 }
 
 // ========== 進捗 ==========
@@ -2405,8 +2410,9 @@ let unreportedTemplates = {};
 // composePost と同じヘッダー／フッター構成だが、解析中の機種などグローバル状態には依存しない。
 function buildBlankTemplate(s) {
   const c = findCampaignForSchedule(s);
-  const displayName = displayForPost(c ? c.display : s.campaign);
+  const displayName = displayForPost(displayNameFor(c, s.campaign));
   const genre = c ? c.genre : 'slot';
+  const simple = isSimplePostHall(s.hall); // グランドグループ：客数とPRだけの簡易形式
   const today = new Date();
   const dateStr = `${today.getMonth()+1}/${today.getDate()}`;
   const isNight = getTimeType() === 'night';
@@ -2419,8 +2425,8 @@ function buildBlankTemplate(s) {
   else counterLine = line('スロット');
   const header = `${dateStr} ${displayName}\n${s.hall}\n\n現場の状況をリポートします📸\n${counterLine}`;
   // マスク・レンジャー系は高稼働機種ブロックなし。それ以外は空欄の骨組みを入れる。
-  const machineBlock = (c && campaignNoMachines(c)) ? '' : `\n\n📝高稼働機種\n・`;
-  const footer = isNight
+  const machineBlock = (simple || (c && campaignNoMachines(c))) ? '' : `\n\n📝高稼働機種\n・`;
+  const footer = simple ? `\n\nPR` : isNight
     ? `\n\n店内盛り上がっていたようですね⤴️⤴️\n\nPR`
     : `\n\n店内盛り上がってるようですね⤴️⤴️\nこの後も、まだまだチャンスがありそう👍\n\nPR`;
   return header + machineBlock + footer;
