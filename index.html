@@ -587,7 +587,7 @@ select option { background: #1a1a2e; }
 
 <script>
 // ========== 定数・データ ==========
-const APP_VERSION = '2026-12-16a'; // 端末間のバージョン確認用（マスタタブ下部に表示）
+const APP_VERSION = '2026-12-19a'; // 端末間のバージョン確認用（マスタタブ下部に表示）
 const CONVERSION_TABLE = [
   [1,10],[11,20],[21,30],[31,40],[41,50],[51,70],[61,80],[71,90],
   [81,100],[91,110],[101,120],[111,130],[121,140],[131,150],[141,160],
@@ -2109,7 +2109,7 @@ function composeAllPosts(targets, hallFallback, slotActual, pachinkoActual) {
   return targets.map(si => {
     const camp = findCampaignForSchedule(si);
     const hall = si ? si.hall : hallFallback;
-    const set = visitTemplateSet(camp, si);
+    const set = isSimplePostHall(hall) ? null : visitTemplateSet(camp, si);
     return set
       ? composeVisitPost(set, hall, camp, si, slotActual, pachinkoActual)
       : composePost(hall, camp, si, slotActual, pachinkoActual);
@@ -2125,6 +2125,34 @@ function redrawVisitPost(idx) {
   regenPost();
 }
 
+// ===== 簡易ポスト対象ホール（グランドグループ） =====
+// 先方ガイドラインにより、対象ホールのポストは「日付・取材名・店名・店内客数・PR」だけにする。
+// 高稼働機種や店内状況のコメント（「店内盛り上がってるようですね」等）は載せない。
+// 来店系テンプレの取材であっても、対象ホールではこの簡易形式を優先する。
+// 追加したいときはこの配列にホール名（の一部）を足すだけでよい。
+const SIMPLE_POST_HALLS = ['グランドホール', 'グランドアクア', 'グランドシップ'];
+
+function isSimplePostHall(hall) {
+  const n = normalizeHall(hall || '');
+  if (!n) return false;
+  return SIMPLE_POST_HALLS.some(h => n.includes(normalizeHall(h)));
+}
+
+// ===== マスク・レンジャー系の「S/P」表記 =====
+// マスタの表示名が「ＳＰ」でも、スケジュールに入力された取材名が「S/P」ならポストも「S/P」で出す
+// （入力時の表記にそろえる）。対象はマスク・レンジャー系のみで、他の取材の表示名は変えない。
+const SP_TOKEN_RE = /(?<![A-Za-zＡ-Ｚａ-ｚ])[SＳ][\/／]?[PＰ](?![A-Za-zＡ-Ｚａ-ｚ])/;
+
+function displayNameFor(campaign, inputName) {
+  const display = campaign ? campaign.display : (inputName || '');
+  if (!campaign || !inputName) return display;
+  if (!/マスク|レンジャー/.test(campaign.name || '') && !/マスク|レンジャー/.test(display || '')) return display;
+  const inTok = (inputName.match(SP_TOKEN_RE) || [])[0];
+  const dTok = ((display || '').match(SP_TOKEN_RE) || [])[0];
+  if (!inTok || !dTok || inTok === dTok) return display;
+  return display.replace(SP_TOKEN_RE, inTok);
+}
+
 function composePost(hall, campaign, scheduleItem, slotActual, pachinkoActual) {
   const today = new Date();
   const dateStr = `${today.getMonth()+1}/${today.getDate()}`;
@@ -2136,7 +2164,8 @@ function composePost(hall, campaign, scheduleItem, slotActual, pachinkoActual) {
   const pachinkoPublic = convertCount(pachinkoActual);
 
   const genre = campaign ? campaign.genre : 'slot';
-  const displayName = displayForPost(campaign ? campaign.display : (scheduleItem ? scheduleItem.campaign : ''));
+  const displayName = displayForPost(displayNameFor(campaign, scheduleItem ? scheduleItem.campaign : ''));
+  const simple = isSimplePostHall(hall); // グランドグループ：客数とPRだけの簡易形式
 
   let counterLine = '';
   if (genre === 'slot') {
@@ -2155,7 +2184,7 @@ function composePost(hall, campaign, scheduleItem, slotActual, pachinkoActual) {
   }
 
   const header = `${dateStr} ${displayName}\n${hall}\n\n現場の状況をリポートします📸\n${counterLine}`;
-  const footer = isNight
+  const footer = simple ? `\n\nPR` : isNight
     ? `\n\n店内盛り上がっていたようですね⤴️⤴️\n\nPR`
     : `\n\n店内盛り上がってるようですね⤴️⤴️\nこの後も、まだまだチャンスがありそう👍\n\nPR`;
 
@@ -2164,7 +2193,7 @@ function composePost(hall, campaign, scheduleItem, slotActual, pachinkoActual) {
   // ・S/P両取材 & スロット/パチンコの振り分けがある場合：S→P交互で優先採用し、表示はSまとめ→Pまとめ。
   // ・それ以外（スロット取材／パチンコ取材、または振り分けが無い場合）：ジャンルに合う機種を上から詰める。
   let kept, candidateCount;
-  if (campaign && campaignNoMachines(campaign)) {
+  if (simple || (campaign && campaignNoMachines(campaign))) {
     kept = [];
     candidateCount = 0;
   } else if (genre === 'both' && !machinesEdited && (slotMachines.length || pachinkoMachines.length)) {
@@ -2927,7 +2956,8 @@ function nagaseGenPost(id) {
   if (!entry) return;
   const campaign = findCampaignForSchedule(entry);
   const genre = campaign ? campaign.genre : 'slot';
-  const displayName = displayForPost(campaign ? campaign.display : (entry.campaign || ''));
+  const displayName = displayForPost(displayNameFor(campaign, entry.campaign || ''));
+  const simple = isSimplePostHall(entry.hall); // グランドグループ：客数とPRだけの簡易形式
   const today = new Date();
   const dateStr = `${today.getMonth()+1}/${today.getDate()}`;
   const timeType = getTimeType();
@@ -2953,10 +2983,10 @@ function nagaseGenPost(id) {
   }
 
   const header = `${dateStr} ${displayName}\n${entry.hall}\n\n現場の状況をリポートします📸\n${counterLine}`;
-  const footer = isNight
+  const footer = simple ? `\n\nPR` : isNight
     ? `\n\n店内盛り上がっていたようですね⤴️⤴️\n\nPR`
     : `\n\n店内盛り上がってるようですね⤴️⤴️\nこの後も、まだまだチャンスがありそう👍\n\nPR`;
-  const allMachines = campaignNoMachines(campaign) ? [] : (entry.machines || []).slice(0, 5);
+  const allMachines = (simple || campaignNoMachines(campaign)) ? [] : (entry.machines || []).slice(0, 5);
   const kept = fitMachines(header, footer, allMachines);
   const machineBlock = kept.length ? `\n\n📝高稼働機種\n・${kept.join('\n・')}` : '';
   const post = header + machineBlock + footer;
