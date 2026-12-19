@@ -587,7 +587,7 @@ select option { background: #1a1a2e; }
 
 <script>
 // ========== 定数・データ ==========
-const APP_VERSION = '2026-12-19b'; // 端末間のバージョン確認用（マスタタブ下部に表示）
+const APP_VERSION = '2026-12-19c'; // 端末間のバージョン確認用（マスタタブ下部に表示）
 const CONVERSION_TABLE = [
   [1,10],[11,20],[21,30],[31,40],[41,50],[51,70],[61,80],[71,90],
   [81,100],[91,110],[101,120],[111,130],[121,140],[131,150],[141,160],
@@ -928,6 +928,10 @@ function applyCloudData(data) {
     campaigns = JSON.parse(data.campaigns);
     localStorage.setItem('campaigns', data.campaigns);
     nextId = Math.max(0, ...campaigns.map(c => c.id)) + 1;
+    if (applyCampaignEmojiTable()) {
+      localStorage.setItem('campaigns', JSON.stringify(campaigns));
+      setTimeout(save, 0); // 修正版をクラウドにも反映
+    }
   }
   // クラウドの更新時刻を引き継ぐ
   if (data.updatedAt !== undefined) {
@@ -1218,7 +1222,7 @@ function showUnknownModal(unknownItems) {
       </div>
       <div id="newDisplayWrap_${i}" style="display:none;margin-top:8px">
         <input type="text" id="newDisplay_${i}" placeholder="表示名（絵文字含む）例: ${item.campaign}⚡"
-          style="margin:0 0 6px;font-size:12px" value="${item.campaign}">
+          style="margin:0 0 6px;font-size:12px" value="${escapeHtml(emojiForCampaignName(item.campaign) ? displayWithEmoji(item.campaign, emojiForCampaignName(item.campaign)) : item.campaign)}">
         <div style="font-size:11px;color:#aaa;margin-bottom:4px">絵文字を選んで末尾に追加</div>
         <div class="emoji-picker" id="modalEmojiPicker_${i}"></div>
         <div class="emoji-custom-row">
@@ -1228,9 +1232,9 @@ function showUnknownModal(unknownItems) {
         </div>
         <div style="font-size:10px;color:#888;margin:2px 0 4px">⏎の位置でポスト上は改行されます</div>
         <div style="display:flex;gap:6px;margin-top:4px">
-          <div class="genre-btn active" id="ng_slot_${i}" onclick="selectNGGenre(${i},'slot')" style="flex:1;padding:6px;font-size:11px">🎰 スロット</div>
-          <div class="genre-btn" id="ng_pachinko_${i}" onclick="selectNGGenre(${i},'pachinko')" style="flex:1;padding:6px;font-size:11px">🎯 パチンコ</div>
-          <div class="genre-btn" id="ng_both_${i}" onclick="selectNGGenre(${i},'both')" style="flex:1;padding:6px;font-size:11px">🎮 両方</div>
+          <div class="genre-btn ${guessGenreFromName(item.campaign) === 'slot' ? 'active' : ''}" id="ng_slot_${i}" onclick="selectNGGenre(${i},'slot')" style="flex:1;padding:6px;font-size:11px">🎰 スロット</div>
+          <div class="genre-btn ${guessGenreFromName(item.campaign) === 'pachinko' ? 'active' : ''}" id="ng_pachinko_${i}" onclick="selectNGGenre(${i},'pachinko')" style="flex:1;padding:6px;font-size:11px">🎯 パチンコ</div>
+          <div class="genre-btn ${guessGenreFromName(item.campaign) === 'both' ? 'active' : ''}" id="ng_both_${i}" onclick="selectNGGenre(${i},'both')" style="flex:1;padding:6px;font-size:11px">🎮 両方</div>
         </div>
         <div style="display:flex;gap:6px;margin-top:6px">
           <div class="genre-btn ${/マスク|レンジャー/.test(item.campaign) ? '' : 'active'}" id="nk_chosatai_${i}" onclick="selectNGKind(${i},'chosatai')" style="flex:1;padding:6px;font-size:11px">🔍 調査隊（機種あり）</div>
@@ -1241,7 +1245,7 @@ function showUnknownModal(unknownItems) {
   `;}).join('');
   document.getElementById('unknownModal').style.display = 'block';
   // ジャンル・種別の選択状態を管理（種別は取材名から初期値を自動判定）
-  window._ngGenres = unknownItems.map(() => 'slot');
+  window._ngGenres = unknownItems.map(it => guessGenreFromName(it.campaign));
   window._ngKinds = unknownItems.map(it => /マスク|レンジャー/.test(it.campaign) ? 'mask' : 'chosatai');
   window._unknownItems = unknownItems;
   // 各行の絵文字ピッカーを描画
@@ -1298,6 +1302,182 @@ function resolveUnknown() {
 }
 
 // ========== 正規化マッチング ==========
+// ========== 取材名 ⇔ 絵文字の対応表（LINE 調査隊 絵文字シート・2026/12/19 取込） ==========
+// マスタの表示名末尾の絵文字を、この表に合わせて自動で直す（起動時とクラウド読み込み時）。
+// 取材名は全角半角・スペースの違いを吸収して完全一致で照合する。表にない取材は変更しない。
+// 絵文字を変えたいときは、マスタではなくこの表を書き換える（マスタで変えても表の絵文字に戻る）。
+const CAMPAIGN_EMOJI = [
+  ["クロロ調査隊チームＳ", "⚡"],
+  ["スロッター特別分析5days連撃レポート", "📄"],
+  ["スロッター✕スロッターALL STAR", "✨"],
+  ["スロッター✕スロッターALL STAR【神】", "👑"],
+  ["クロロＳ級スロッター伝説レポート【青】", "👑"],
+  ["クロロエンジェルＳ来店", "🪽"],
+  ["クロロチーム", "👑"],
+  ["クロロ調査隊大金セレクションＳ", "👍"],
+  ["クロロ調査隊チームＪＧ", "⚡"],
+  ["クロロえげつない愛知決戦Ｓ【華】", "🌺"],
+  ["クロロ調査隊チーム東海喰種Ｓ", "⚡"],
+  ["クロロえげつないレンジャーSUPERトリプルＳ", "👑"],
+  ["クロロえげつないＷマンSUPERダブルＳ", "👑"],
+  ["クロロ調査隊オールスターＳ", "✨"],
+  ["クロロ調査隊チームエイリやん", "⚡"],
+  ["グレイト✕スロッターver.18", "🔥"],
+  ["SUPERトリプル✕スロッター", "✨"],
+  ["クロロ調査隊オールスターＳ【神】", "👑"],
+  ["クロロ調査隊ハーフセレクションＳvol.3", "⚡"],
+  ["スロパチンカー✕ワールド", "⚡"],
+  ["クロロえげつない調査隊アニバーサリーＳ", "👑"],
+  ["クロロ調査隊プレミアムＰ", "👑"],
+  ["クロロえげつない調査隊オールスターＳ", "👑"],
+  ["クロロえげつない調査隊ミドルバーサリーＳ", "👑"],
+  ["クロロえげつない調査隊SUPERトリプルＳ", "👑"],
+  ["クロロレンジャーＳＳ", "👑"],
+  ["クロロレンジャーＭ", "🔥"],
+  ["クロロ景品入荷【分身☕3人ver】", "📜"],
+  ["クロロ景品入荷【道化師☕】", "📜"],
+  ["クロロS/P調査隊チームＺＺ", "🔥"],
+  ["クロロ調査隊チーム真Ｐ", "⚔️"],
+  ["クロロマスクＳ", "⚡"],
+  ["クロロマスクＨ", "✨"],
+  ["『超』クロロえげつない調査隊SUPERトリプルＳ", "👑"],
+  ["クロロ調査隊チームSAN強", "⚡"],
+  ["クロロ調査隊チームS/P", "⚡"],
+  ["クロロ調査隊マキシマムＳ", "🔥"],
+  ["スロッター✕ワールド", "⚡"],
+  ["クロロ調査隊SUPERトリプルＳ", "✨"],
+  ["マキシマム✕スロッター", "🔥"],
+  ["クロロ調査隊チーム光", "✨"],
+  ["クロロえげつない調査隊ミニバーサリーＳ", "👑"],
+  ["クロロ調査隊サプライズＳ", "👑"],
+  ["クロロマスクＳＰ", "⚡"],
+  ["クロロ景品入荷【全力☕炎ver】", "📜"],
+  ["クロロ調査隊チーム超ドキＳ", "🌺"],
+  ["クロロ調査隊チーム３９", "⚡"],
+  ["クロロ調査隊チームＰ", "⚡"],
+  ["クロロ調査隊チームオヌヌメＳ", "👍"],
+  ["クロロえげつない岐阜決戦Ｓ【華】", "🌺"],
+  ["クロロ５スロ調査隊", "⚡"],
+  ["クロロ調査隊プレミアムセレクションＳ", "👑"],
+  ["スロッター✕ワールドＪＧ", "⚡"],
+  ["光るん✕ワールド", "✨"],
+  ["サプライズ✕ワールド", "👑"],
+  ["クロロ調査隊超トレジャーＳ", "👑"],
+  ["クロロフェアリーＳ来店", "🧚"],
+  ["クロロ調査隊ハーフストレートＳvol.3", "⚡"],
+  ["スロッター✕ワールドALL STAR", "✨"],
+  ["クロロ調査隊BINGOセレクションＳ", "👍"],
+  ["クロロ調査隊BINGOセレクションＰ", "👑"],
+  ["クロロえげつない三重決戦Ｓ【華】", "🌺"],
+  ["クロロえげつない三重決戦Ｓ【道化師】", "🤡"],
+  ["クロロえげつない愛知決戦Ｓ【道化師】", "🤡"],
+  ["クロロえげつない調査隊特盛エイリやんＬＰ", "👑"],
+  ["クロロマスクＳＳ", "👑"],
+  ["クロロマスク30", "✨"],
+  ["スロッター✕パチンカー", "⚡"],
+  ["超トレジャースロッター", "👑"],
+  ["クロロ景品入荷【真っ2つの剣☕炎ver】", "📜"],
+  ["クロロ調査隊オールスターS", "✨"],
+  ["パチンカー✕ワールド", "⚡"],
+  ["超トレジャースロッター【神】", "👑"],
+  ["クロロ調査隊SUPERトリプルＰ", "✨"],
+  ["スロッター✕ワールドハーフストレートvol.5", "⚡"],
+  ["クロロえげつない調査隊マシンガンＳ", "👑"],
+  ["クロロえげつない岐阜決戦Ｓ【道化師】", "🤡"],
+  ["クロロ調査隊TheカスタマーＺＺ", "🏆"],
+  ["スロッター✕ワールドALL STAR【神】", "👑"],
+  ["スロッター✕ワールド漢", "⚡"],
+  ["クロロ調査隊岩倉セレクションＳ", "👍"],
+  ["スロッター特別分析レポート", "📄"],
+  ["クロロ調査隊チームカスタムＳvol.20", "🏆"],
+  ["ヴィクトリー・ロード", "⚡"],
+  ["クロロ調査隊ハーフセレクションＳvol.5", "⚡"],
+  ["クロロＳ級スロッター伝説レポート【赤】", "👑"],
+  ["クロロフェアリーＰ来店", "🧚"],
+  ["クロロ調査隊CUSTOM1234567Ｓ", "🏆"],
+  ["クロロ調査隊チーム30", "⚡"],
+  ["スロッター✕スロッター", "⚡"],
+  ["スロッター✕ワールドA", "⚡"],
+  ["真-Makoto-✕パチンカー", "⚔️"],
+  ["スロッター✕ワールドハーフセレクションvol.10", "⚡"],
+  ["【優】厳選ホール調査!!クロロ店長プレミアム来店", "👑"],
+  ["スロッター✕ワールドハーフセレクションvol.7", "⚡"],
+  ["クロロえげつないレンジャーオールスターＳ", "👑"],
+  ["クロロ調査隊ハーフセレクションＳvol.4", "⚡"],
+  ["クロロえげつない調査隊特盛アニバーサリーＳ", "👑"],
+  ["スロッター✕ワールドハーフセレクションvol.8", "⚡"],
+  ["アニバーサリー✕スロッター", "👑"],
+  ["クロロえげつないレンジャーパワーヒッター", "👑"],
+  ["アニバーサリー✕パチンカー", "👑"],
+  ["『超』クロロえげつないレンジャーアニバーサリーＳ", "👑"],
+  ["クロロレンジャーS/P", "⚡"],
+  ["スロッター✕ワールドSMART", "⚡"],
+  ["クロロえげつないレンジャーアニバーサリーＳ", "👑"],
+  ["『超』クロロえげつないレンジャーSUPERトリプルＳ", "👑"],
+  ["『超』クロロえげつない調査隊アニバーサリーＳ", "👑"],
+  ["クロロ調査隊プレミアムストレートＳ", "👑"],
+  ["クロロ調査隊チームVARIETY", "⚡"],
+  ["クロロ調査隊ハーフセレクションＳvol.8", "⚡"],
+  ["スロッター✕ワールド30", "⚡"],
+  ["クロロエンジェルＰ来店", "🪽"],
+  ["マキシマム✕ワールド", "🔥"],
+  ["サプライズ✕スロッター", "👑"],
+  ["クロロレンジャーＳ", "⚡"],
+  ["パチンコ店長クロロ来店!?", "👑"],
+  ["スロッター✕ワールドGODターン", "⚡"],
+  ["クロロえげつないレンジャーＨＲ", "👑"],
+  ["クロロ１パチ調査隊", "⚡"],
+  ["クロロ調査隊チームカスタムＳvol.30", "🏆"],
+  ["クロロ調査隊ハーフストレートＳvol.2", "⚡"],
+  ["クロロ調査隊超トレジャーＳ【神】", "👑"],
+  ["クロロマスクＨＭ", "⚡"],
+  ["クロロ調査隊ハーフセレクションＳvol.10", "⚡"],
+  ["スロッター✕ワールドハーフセレクションvol.2", "⚡"]
+];
+
+// 表示名の末尾にある絵文字（異体字セレクタ・ZWJ連結を含む）
+const TAIL_EMOJI_RE = /(?:\p{Extended_Pictographic}\uFE0F?(?:\u200D\p{Extended_Pictographic}\uFE0F?)*)+\s*$/u;
+
+function emojiForCampaignName(name) {
+  const n = normalizeName(name || '');
+  if (!n) return null;
+  const hit = CAMPAIGN_EMOJI.find(([k]) => normalizeName(k) === n);
+  return hit ? hit[1] : null;
+}
+
+// 表示名の絵文字を指定の絵文字にそろえた文字列を返す
+function displayWithEmoji(display, emoji) {
+  let d = (display || '').replace(/\s+$/, '');
+  if (TAIL_EMOJI_RE.test(d)) {
+    d = d.replace(TAIL_EMOJI_RE, '');
+  } else {
+    // 末尾に絵文字がなく、改行の直前に絵文字が入っている表示名（例：「〜調査隊👑⏎アニバーサリーＳ」）は、その絵文字を外す
+    d = d.replace(/(?:\p{Extended_Pictographic}\uFE0F?)+(?=\s*(?:\n|⏎))/u, '');
+  }
+  return d.replace(/\s+$/, '') + emoji;
+}
+
+// マスタ全体を対応表に合わせる。変更があれば true（呼び出し側で保存）
+function applyCampaignEmojiTable() {
+  let changed = 0;
+  for (const c of campaigns) {
+    const e = emojiForCampaignName(c.name);
+    if (!e) continue;
+    const next = displayWithEmoji(c.display || c.name, e);
+    if (next !== c.display) { c.display = next; changed++; }
+  }
+  if (changed) console.log('取材マスタの絵文字を対応表に合わせて修正:', changed, '件');
+  return changed > 0;
+}
+
+// 未登録取材のジャンル初期値（モーダルの初期選択用。最終判断は手動）
+function guessGenreFromName(name) {
+  const n = (name || '').normalize('NFKC');
+  if (/S\/?P(?![A-Za-z])|スロパチ|スロッター.*パチンカー/.test(n)) return 'both';
+  if (/パチンカー|パチンコ|パチ調査隊|(?<![A-Za-z])(?:P|PP|LP)(?:来店)?(?:【[^】]*】)?$/.test(n)) return 'pachinko';
+  return 'slot';
+}
+
 function normalizeName(s) {
   return s.normalize('NFKC').replace(/\s/g, '').replace(/[\u2010\u2011\u2012\u2013\u2014\u2015]/g, '-').toLowerCase();
 }
@@ -3048,6 +3228,9 @@ async function init() {
   if (apiKeyInput && localStorage.getItem('apiKey')) {
     apiKeyInput.value = '********（保存済み）';
   }
+
+  // 取材マスタの絵文字を対応表に合わせる（クラウド読み込み時にも再適用される）
+  if (applyCampaignEmojiTable()) save();
 
   // クラウドから読み込み（GAS URLが設定されている場合）
   if (savedUrl) {
