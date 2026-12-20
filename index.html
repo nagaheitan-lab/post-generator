@@ -378,7 +378,7 @@ select option { background: #1a1a2e; }
         </div>
       </div>
       <div id="visitEditRow" style="display:none;margin-bottom:10px">
-        <p class="section-note">🧚 来店系テンプレ（エンジェル・フェアリー・アマテラス）用の項目です。遊技人数は通常の取材と同じ換算表の公表値で載ります。抽選・朝の人数は実数のまま載ります。</p>
+        <p class="section-note">🧚 来店系テンプレ（エンジェル・フェアリー・アマテラス）用の項目です。遊技人数は通常の取材と同じ換算表の公表値で載ります（コーナー満台なら実数）。抽選・朝の人数は実数のまま載ります。</p>
         <div style="display:flex;gap:8px">
           <div style="flex:1">
             <label style="font-size:11px">抽選・朝の人数</label>
@@ -398,6 +398,15 @@ select option { background: #1a1a2e; }
             </select>
           </div>
         </div>
+        <div style="display:flex;gap:16px;margin-top:8px;font-size:12px">
+          <label style="display:flex;align-items:center;gap:6px;margin:0;cursor:pointer">
+            <input type="checkbox" id="editSlotFull" style="width:auto;margin:0"> スロット満台
+          </label>
+          <label style="display:flex;align-items:center;gap:6px;margin:0;cursor:pointer">
+            <input type="checkbox" id="editPachinkoFull" style="width:auto;margin:0"> パチンコ満台
+          </label>
+        </div>
+        <div style="font-size:10px;color:#888;margin-top:2px">コーナー全体が満台のときだけチェック（換算せず報告の人数のまま載せます）。機種単位の満台は対象外です。</div>
       </div>
       <div class="info-row"><span>スロット公表</span><span class="highlight" id="slotPublicEdit">—</span></div>
       <div class="info-row"><span>パチンコ公表</span><span class="highlight" id="pachinkoPublicEdit">—</span></div>
@@ -587,7 +596,7 @@ select option { background: #1a1a2e; }
 
 <script>
 // ========== 定数・データ ==========
-const APP_VERSION = '2026-12-20a'; // 端末間のバージョン確認用（マスタタブ下部に表示）
+const APP_VERSION = '2026-12-20b'; // 端末間のバージョン確認用（マスタタブ下部に表示）
 const CONVERSION_TABLE = [
   [1,10],[11,20],[21,30],[31,40],[41,50],[51,70],[61,80],[71,90],
   [81,100],[91,110],[101,120],[111,130],[121,140],[131,150],[141,160],
@@ -1746,6 +1755,8 @@ JSONのみ返してください：
   "matched_schedule_id": 上記【当日スケジュール】に記載された「ID:」の番号（最も近いホールのもの）またはnull,
   "slot_count": スロット遊技人数の実数またはnull,
   "pachinko_count": パチンコ遊技人数の実数またはnull,
+  "slot_full": スロットコーナー全体（またはホール全体）が「満台」と報告されていればtrue、それ以外はfalse。「◯◯（機種名）が満台」のように特定の機種・島だけが満台の場合はfalse,
+  "pachinko_full": パチンココーナー全体（またはホール全体）が「満台」と報告されていればtrue、それ以外はfalse。特定の機種・島だけが満台の場合はfalse,
   "lottery_count": 抽選人数（朝の抽選・来店・並びに参加した人数）の実数。「調査なし」や記載なしはnull,
   "report_hour": 報告文に稼働状況などの時刻が書かれていれば、その「時」だけの数値（例：13:30なら13）。なければnull,
   "report_round": 見出しが「報告①」「1回目」なら1、「報告②」「2回目」なら2。なければnull,
@@ -1870,6 +1881,10 @@ JSONのみ返してください：
     if (data.pachinko_count) document.getElementById('editPachinko').value = data.pachinko_count;
     // 来店系テンプレ用の追加項目（抽選人数・報告の時刻・報告回・特に出ていた機種）
     lotteryCount = parseInt(data.lottery_count) || null;
+    slotFull = data.slot_full === true;
+    pachinkoFull = data.pachinko_full === true;
+    document.getElementById('editSlotFull').checked = slotFull;
+    document.getElementById('editPachinkoFull').checked = pachinkoFull;
     const rh = parseInt(data.report_hour);
     reportHour = (rh >= 0 && rh <= 23) ? rh : null;
     reportRound = [1, 2].includes(parseInt(data.report_round)) ? parseInt(data.report_round) : null;
@@ -1943,6 +1958,7 @@ function insertLineBreakMark(inputId) {
 // 対象の取材は共通テンプレ（「現場の状況をリポートします📸」〜）を使わず、時間帯で絞った
 // 専用テンプレの中からランダムに1案を選んで出す。ルール：
 //  ・遊技人数：「約」つき・なしのどちらも、通常の調査隊と同じ換算表（convertCount）の公表値を載せる
+//    ただしコーナー全体が「満台」の報告なら、設置台数を超えないよう報告の実数のまま載せる
 //  ・抽選・朝の人数：報告の実数のまま
 //  ・時刻：分は切り捨て（13:30→「13時」）。報告文に時刻があればそれ、なければ今の時刻
 //  ・高稼働機種は3機種まで。「〇〇、〇〇、〇〇などが高稼働で」と書く
@@ -2165,6 +2181,8 @@ ${v.tag}` },
 
 // 来店系テンプレ用の状態（AI解析または手動編集欄の値）
 let lotteryCount = null;    // 抽選・朝の人数（実数）
+let slotFull = false;       // スロットコーナー全体が満台（来店系テンプレでは換算せず実数を載せる）
+let pachinkoFull = false;   // パチンココーナー全体が満台（同上）
 let reportHour = null;      // 報告文に書かれた時刻の「時」。null なら今の時刻を使う
 let reportRound = null;     // アマテラスの報告回（1 or 2）。null なら時刻で判定
 let hotMachines = [];       // 「特に出ていた機種」（最大3）
@@ -2240,8 +2258,9 @@ function composeVisitPost(set, hall, campaign, scheduleItem, slotActual, pachink
     event: visitEventName(set, name),
     hour: String(hour),
     lottery: lotteryCount,
-    cnt: convertCount(actual),
-    about: convertCount(actual),
+    // コーナー満台の報告なら、換算すると設置台数を超えるため実数のまま載せる（機種単位の満台は対象外）
+    cnt: (usePachinko ? pachinkoFull : slotFull) ? actual : convertCount(actual),
+    about: (usePachinko ? pachinkoFull : slotFull) ? actual : convertCount(actual),
     genre: usePachinko ? 'パチンコ' : 'スロット',
     hi: hi.length ? hi.join('、') + (hi.length > 1 ? 'などが' : 'が') : '',
     hot: hot[0] || '',
@@ -2495,6 +2514,8 @@ function regenPost() {
   const pachinkoActual = parseInt(document.getElementById('editPachinko').value) || null;
   const targets = currentTargets.length ? currentTargets : [null];
   lotteryCount = parseInt(document.getElementById('editLottery').value) || null;
+  slotFull = document.getElementById('editSlotFull').checked;
+  pachinkoFull = document.getElementById('editPachinkoFull').checked;
   const eh = parseInt(document.getElementById('editHour').value);
   reportHour = (eh >= 0 && eh <= 23) ? eh : null;
   if (machinesEdited) highMachineCount = machines.length;
@@ -2567,7 +2588,10 @@ function clearPostTab() {
   document.getElementById('editLottery').value = '';
   document.getElementById('editHour').value = '';
   document.getElementById('editBand').value = 'auto';
+  document.getElementById('editSlotFull').checked = false;
+  document.getElementById('editPachinkoFull').checked = false;
   lotteryCount = null; reportHour = null; reportRound = null;
+  slotFull = false; pachinkoFull = false;
   hotMachines = []; highMachineCount = 0;
   visitChoice = {}; visitAvoid = {};
   machines = [];
