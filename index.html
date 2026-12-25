@@ -596,7 +596,7 @@ select option { background: #1a1a2e; }
 
 <script>
 // ========== 定数・データ ==========
-const APP_VERSION = '2026-12-20b'; // 端末間のバージョン確認用（マスタタブ下部に表示）
+const APP_VERSION = '2026-12-25a'; // 端末間のバージョン確認用（マスタタブ下部に表示）
 const CONVERSION_TABLE = [
   [1,10],[11,20],[21,30],[31,40],[41,50],[51,70],[61,80],[71,90],
   [81,100],[91,110],[101,120],[111,130],[121,140],[131,150],[141,160],
@@ -1191,11 +1191,12 @@ function applyScheduleData(json, dateStr, appendMode, staffRaw) {
       ? `✅ ${appended.length}件を追加しました（${skipped}件は重複スキップ）`
       : `✅ ${appended.length}件を追加しました`;
     save();
+    if (staffRaw) buildNagaseEntries(staffRaw, true);
     renderScheduleList();
     document.getElementById('todayListCard').style.display = 'block';
     document.getElementById('scheduleInput').value = '';
     document.getElementById('staffInput').value = '';
-    alert(msg);
+    alert(msg + nagaseSummary());
     return;
   }
   save();
@@ -1204,9 +1205,7 @@ function applyScheduleData(json, dateStr, appendMode, staffRaw) {
   document.getElementById('todayListCard').style.display = 'block';
   document.getElementById('scheduleInput').value = '';
   document.getElementById('staffInput').value = '';
-  const nagaseCount = nagaseEntries.length;
-  const nagaseMsg = nagaseCount > 0 ? `\n長瀬担当: ${nagaseCount}件` : '';
-  alert(`✅ ${todaySchedule.length}件のスケジュールを登録しました（「無」・他担当者分は自動除外済み）${nagaseMsg}`);
+  alert(`✅ ${todaySchedule.length}件のスケジュールを登録しました（「無」・他担当者分は自動除外済み）${nagaseSummary()}`);
 }
 
 function showUnknownModal(unknownItems) {
@@ -1546,6 +1545,39 @@ const ALWAYS_REGISTER_HALLS = [
   'よろこびの街100万ドル高田店',
 ];
 
+// 担当者名の正規化（全角半角・スペース・異体字「瀨」を吸収）
+function normalizeStaff(name) {
+  return (name || '').normalize('NFKC').replace(/[\s　]/g, '').replace(/瀨/g, '瀬');
+}
+function isNagaseStaff(name) { return normalizeStaff(name).includes('長瀬'); }
+function isOwnStaff(name) {
+  const n = normalizeStaff(name);
+  return OWN_STAFF_NAMES.some(o => o && n.includes(normalizeStaff(o)));
+}
+
+// 担当者表の各行 → { hall, staff }
+function parseStaffRows(staffRaw) {
+  return (staffRaw || '').split('\n').map(line => {
+    const cols = line.split('\t');
+    if (cols.length < 2) return null;
+    const hall = cols[0].trim();
+    const staff = cols[cols.length - 1].trim();
+    return hall ? { hall, staff } : null;
+  }).filter(Boolean);
+}
+
+// スケジュールのホールに対応する担当者表の行を返す。
+// 表記が完全一致（正規化・別名込み）する行があればそれだけを使い、
+// ない場合に限って部分一致の行を使う。以前は部分一致だけで判定していたため、
+// 「マルハン」「○○店」のような短い表記の他担当行に、長瀬担当のホールが巻き込まれて除外されていた。
+function staffRowsForHall(hall, staffRows) {
+  const ch = canonicalHall(hall);
+  if (!ch) return [];
+  const exact = staffRows.filter(r => canonicalHall(r.hall) === ch);
+  if (exact.length) return exact;
+  return staffRows.filter(r => hallsMatch(hall, r.hall));
+}
+
 // 担当に関係なく常に登録するホールかどうか
 function isAlwaysRegisterHall(hall) {
   return ALWAYS_REGISTER_HALLS.some(h => hallsMatch(hall, h));
@@ -1616,24 +1648,8 @@ function processSchedule(appendMode) {
 
   // ===== AI不使用：コード側で直接パース =====
 
-  // 担当者表から長瀬担当のホール名を抽出
-  const nagaseHalls = new Set();
-  const nonNagaseHalls = new Set();
-  if (staffRaw) {
-    staffRaw.split('\n').forEach(line => {
-      const cols = line.split('\t');
-      if (cols.length < 2) return;
-      const hall = cols[0].trim();
-      const staff = cols[cols.length - 1].trim();
-      if (staff.includes('長瀬')) {
-        nagaseHalls.add(hall);
-      } else if (OWN_STAFF_NAMES.some(n => n && staff.includes(n))) {
-        // 藤森・クロロ担当は自分扱い：除外せず通常どおりスケジュール登録する
-      } else {
-        nonNagaseHalls.add(hall);
-      }
-    });
-  }
+  // 担当者表（ホール名・…・担当者）。長瀬・自分（藤森／クロロ）担当は登録、それ以外は除外。
+  const staffRows = parseStaffRows(staffRaw);
 
   // スケジュールデータをパース
   const parsed = [];
@@ -1656,10 +1672,10 @@ function processSchedule(appendMode) {
 
     // 担当者表がある場合：長瀬・自分（藤森／クロロ）以外の担当者のホールを除外
     // ただし常時登録ホールは、他担当であっても除外しない
-    if (staffRaw && nonNagaseHalls.size > 0 && !isAlwaysRegisterHall(hall)) {
-      // 担当者表に載っていて、かつ長瀬・自分担当でないホールは除外（別名対応表＋正規化で照合）
-      const isNonNagase = [...nonNagaseHalls].some(h => hallsMatch(hall, h));
-      if (isNonNagase) return;
+    // 対応する担当者表の行に、長瀬・自分担当が1つでもあれば除外しない（他担当の行に巻き込まれないように）
+    if (staffRows.length && !isAlwaysRegisterHall(hall)) {
+      const rows = staffRowsForHall(hall, staffRows);
+      if (rows.length && !rows.some(r => isNagaseStaff(r.staff) || isOwnStaff(r.staff))) return;
     }
 
     parsed.push({ campaign, hall });
@@ -3001,45 +3017,51 @@ function saveNagase() {
 }
 
 // スケジュール登録時に長瀬エントリを構築（processScheduleから呼ぶ）
-function buildNagaseEntries(staffRaw) {
+// keepExisting=true（追加登録）のときは、入力済みの人数・機種・ポスト済みを引き継ぐ。
+let nagaseUnmatched = []; // 担当者表では長瀬担当だが、当日スケジュールに見つからなかったホール
+function buildNagaseEntries(staffRaw, keepExisting) {
   if (!staffRaw) return;
-  const lines = staffRaw.split('\n').map(l => l.trim()).filter(Boolean);
-  const nagaseLines = lines.filter(l => {
-    const cols = l.split('\t');
-    // 最終列が担当者名。「長瀬」を含む行を抽出
-    return cols[cols.length - 1].includes('長瀬');
-  });
+  const rows = parseStaffRows(staffRaw).filter(r => isNagaseStaff(r.staff));
+  const prev = keepExisting ? nagaseEntries : [];
+  const prevKey = e => `${canonicalHall(e.hall)}|${normalizeName(e.campaign || '')}`;
+  const prevMap = new Map(prev.map(e => [prevKey(e), e]));
+  nagaseUnmatched = [];
 
-  nagaseEntries = nagaseLines.map((line, i) => {
-    const cols = line.split('\t');
-    const hall = cols[0] || '';
-    // 当日スケジュールと照合（別名対応表＋正規化で照合）
-    const matched = todaySchedule.filter(s => hallsMatch(s.hall, hall));
-    if (matched.length > 0) {
-      return matched.map(s => ({
-        id: `nagase_${i}_${s.id}`,
-        hall: s.hall,
-        campaign: s.campaign,
-        campaignId: s.campaignId,
-        slotCount: null,
-        pachinkoCount: null,
-        machines: [],
-        posted: false
-      }));
-    } else {
-      return [{
-        id: `nagase_${i}`,
-        hall,
-        campaign: '',
-        campaignId: null,
-        slotCount: null,
-        pachinkoCount: null,
-        machines: [],
-        posted: false
-      }];
+  const built = [];
+  const seen = new Set();
+  rows.forEach((r, i) => {
+    // 当日スケジュールと照合（完全一致を優先し、なければ部分一致）
+    const ch = canonicalHall(r.hall);
+    let matched = todaySchedule.filter(s => canonicalHall(s.hall) === ch);
+    if (!matched.length) matched = todaySchedule.filter(s => hallsMatch(s.hall, r.hall));
+    if (!matched.length) {
+      nagaseUnmatched.push(r.hall);
+      matched = [{ id: null, hall: r.hall, campaign: '', campaignId: null }];
     }
-  }).flat();
+    matched.forEach(s => {
+      const base = { id: s.id ? `nagase_${s.id}` : `nagase_${i}`, hall: s.hall, campaign: s.campaign, campaignId: s.campaignId,
+                     slotCount: null, pachinkoCount: null, machines: [], posted: false };
+      const key = prevKey(base);
+      if (seen.has(key)) return; // 担当者表に同じホールが複数行あっても1件にまとめる
+      seen.add(key);
+      const old = prevMap.get(key);
+      built.push(old ? Object.assign({}, base, {
+        slotCount: old.slotCount, pachinkoCount: old.pachinkoCount, machines: old.machines || [], posted: old.posted
+      }) : base);
+    });
+  });
+  nagaseEntries = built;
   saveNagase();
+}
+
+// 登録完了メッセージ用：長瀬担当の件数と、スケジュールに見つからなかったホール
+function nagaseSummary() {
+  if (!nagaseEntries.length) return '';
+  let msg = `\n長瀬担当: ${nagaseEntries.length - nagaseUnmatched.length}件`;
+  if (nagaseUnmatched.length) {
+    msg += `\n⚠️ 当日スケジュールに見つからない長瀬担当ホール: ${nagaseUnmatched.join('、')}（ホール名の表記違い、または「無」・除外キーワードで除外されていないか確認してください）`;
+  }
+  return msg;
 }
 
 function renderNagaseList() {
