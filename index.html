@@ -398,7 +398,8 @@ select option { background: #1a1a2e; }
             </select>
           </div>
         </div>
-        <div style="display:flex;gap:16px;margin-top:8px;font-size:12px">
+      </div>
+        <div style="display:flex;gap:16px;margin:0 0 2px;font-size:12px">
           <label style="display:flex;align-items:center;gap:6px;margin:0;cursor:pointer">
             <input type="checkbox" id="editSlotFull" style="width:auto;margin:0"> スロット満台
           </label>
@@ -406,8 +407,7 @@ select option { background: #1a1a2e; }
             <input type="checkbox" id="editPachinkoFull" style="width:auto;margin:0"> パチンコ満台
           </label>
         </div>
-        <div style="font-size:10px;color:#888;margin-top:2px">コーナー全体が満台のときだけチェック（換算せず報告の人数のまま載せます）。機種単位の満台は対象外です。</div>
-      </div>
+        <div style="font-size:10px;color:#888;margin:0 0 10px">コーナー全体が満台のときだけチェック（換算すると設置台数を超えるため、報告の人数のまま載せます）。機種単位の満台は対象外です。</div>
       <div class="info-row"><span>スロット公表</span><span class="highlight" id="slotPublicEdit">—</span></div>
       <div class="info-row"><span>パチンコ公表</span><span class="highlight" id="pachinkoPublicEdit">—</span></div>
       <hr class="divider">
@@ -596,7 +596,7 @@ select option { background: #1a1a2e; }
 
 <script>
 // ========== 定数・データ ==========
-const APP_VERSION = '2026-12-25a'; // 端末間のバージョン確認用（マスタタブ下部に表示）
+const APP_VERSION = '2026-12-26b'; // 端末間のバージョン確認用（マスタタブ下部に表示）
 const CONVERSION_TABLE = [
   [1,10],[11,20],[21,30],[31,40],[41,50],[51,70],[61,80],[71,90],
   [81,100],[91,110],[101,120],[111,130],[121,140],[131,150],[141,160],
@@ -2329,7 +2329,7 @@ function composeAllPosts(targets, hallFallback, slotActual, pachinkoActual) {
     const camp = findCampaignForSchedule(si);
     const hall = si ? si.hall : hallFallback;
     const simple = simplePostOverride || isSimplePostHall(hall);
-    const set = simple ? null : visitTemplateSet(camp, si);
+    const set = (simple || UNIFIED_POST_FORMAT) ? null : visitTemplateSet(camp, si);
     return set
       ? composeVisitPost(set, hall, camp, si, slotActual, pachinkoActual)
       : composePost(hall, camp, si, slotActual, pachinkoActual, simple);
@@ -2373,6 +2373,56 @@ function displayNameFor(campaign, inputName) {
   return display.replace(SP_TOKEN_RE, inTok);
 }
 
+// ========== 統一フォーマット（2026/12/26〜 全取材共通） ==========
+// ガイドライン対応のため、全取材（withdog案件・来店系・グランドグループ含む）を下記に統一する。
+//   12/26 スロッターワールド⚡
+//   〇〇〇〇〇〇店
+//
+//   現場の状況をリポートします📸
+//   スロットコーナーの稼働は約〇〇名！
+//
+//   引き続き、店内の状況を調査してまいります🔍
+//
+//   PR
+// 21時以降は夜版（以前の夜テンプレから高稼働機種の欄を除いたもの）：
+//   12/26 スロッターワールド⚡
+//   〇〇〇〇〇〇店
+//
+//   現場の状況をリポートします📸
+//   スロットコーナーのピーク時稼働約〇〇名
+//
+//   店内盛り上がっていたようですね⤴️⤴️
+//
+//   PR
+// 高稼働機種・特定コーナーの状況・来店系テンプレは使わない。
+// 以前のフォーマットに戻すときは false にする（機種・来店系テンプレ等のコードは残してある）。
+const UNIFIED_POST_FORMAT = true;
+
+function counterLinesUnified(genre, slotPub, pachPub, blank, isNight) {
+  const line = (label, v) => isNight
+    ? `${label}コーナーのピーク時稼働約${blank ? '◯' : (v || '??')}名`
+    : `${label}コーナーの稼働は約${blank ? '◯' : (v || '??')}名！`;
+  if (genre === 'pachinko') return line('パチンコ', pachPub);
+  if (genre === 'both') {
+    if (blank) return line('スロット') + '\n' + line('パチンコ');
+    const parts = [];
+    if (slotPub) parts.push(line('スロット', slotPub));
+    if (pachPub) parts.push(line('パチンコ', pachPub));
+    return parts.length ? parts.join('\n') : line('スロット', null);
+  }
+  return line('スロット', slotPub);
+}
+
+function composeUnifiedPost(displayName, hall, genre, slotPub, pachPub, blank) {
+  const today = new Date();
+  const dateStr = `${today.getMonth()+1}/${today.getDate()}`;
+  const isNight = getTimeType() === 'night'; // 21時以降
+  const footer = isNight
+    ? `店内盛り上がっていたようですね⤴️⤴️`
+    : `引き続き、店内の状況を調査してまいります🔍`;
+  return `${dateStr} ${displayName}\n${hall}\n\n現場の状況をリポートします📸\n${counterLinesUnified(genre, slotPub, pachPub, blank, isNight)}\n\n${footer}\n\nPR`;
+}
+
 function composePost(hall, campaign, scheduleItem, slotActual, pachinkoActual, forceSimple) {
   const today = new Date();
   const dateStr = `${today.getMonth()+1}/${today.getDate()}`;
@@ -2386,6 +2436,16 @@ function composePost(hall, campaign, scheduleItem, slotActual, pachinkoActual, f
   const genre = campaign ? campaign.genre : 'slot';
   const displayName = displayForPost(displayNameFor(campaign, scheduleItem ? scheduleItem.campaign : ''));
   const simple = !!forceSimple || isSimplePostHall(hall); // グランドグループ：客数とPRだけの簡易形式
+
+  if (UNIFIED_POST_FORMAT) {
+    // コーナー全体が満台の報告なら、換算すると設置台数を超えるため実数のまま
+    const sp = slotFull ? (parseInt(slotActual) || null) : slotPublic;
+    const pp = pachinkoFull ? (parseInt(pachinkoActual) || null) : pachinkoPublic;
+    const post = composeUnifiedPost(displayName, hall, genre, sp, pp, false);
+    const weight = postWeight(post);
+    return { post, weight, over: weight > POST_MAX_WEIGHT, dropped: 0, displayName, hall,
+             id: scheduleItem ? scheduleItem.id : null };
+  }
 
   let counterLine = '';
   if (genre === 'slot') {
@@ -2634,6 +2694,7 @@ function buildBlankTemplate(s) {
   const displayName = displayForPost(displayNameFor(c, s.campaign));
   const genre = c ? c.genre : 'slot';
   const simple = isSimplePostHall(s.hall); // グランドグループ：客数とPRだけの簡易形式
+  if (UNIFIED_POST_FORMAT) return composeUnifiedPost(displayName, s.hall, genre, null, null, true);
   const today = new Date();
   const dateStr = `${today.getMonth()+1}/${today.getDate()}`;
   const isNight = getTimeType() === 'night';
@@ -3191,6 +3252,7 @@ function nagaseGenPost(id) {
   const genre = campaign ? campaign.genre : 'slot';
   const displayName = displayForPost(displayNameFor(campaign, entry.campaign || ''));
   const simple = isSimplePostHall(entry.hall); // グランドグループ：客数とPRだけの簡易形式
+  const unifiedGenre = (genre === 'both' && !entry.pachinkoCount && entry.slotCount) ? 'slot' : genre;
   const today = new Date();
   const dateStr = `${today.getMonth()+1}/${today.getDate()}`;
   const timeType = getTimeType();
@@ -3219,10 +3281,12 @@ function nagaseGenPost(id) {
   const footer = simple ? `\n\nPR` : isNight
     ? `\n\n店内盛り上がっていたようですね⤴️⤴️\n\nPR`
     : `\n\n店内盛り上がってるようですね⤴️⤴️\nこの後も、まだまだチャンスがありそう👍\n\nPR`;
-  const allMachines = (simple || campaignNoMachines(campaign)) ? [] : (entry.machines || []).slice(0, 5);
+  const allMachines = (UNIFIED_POST_FORMAT || simple || campaignNoMachines(campaign)) ? [] : (entry.machines || []).slice(0, 5);
   const kept = fitMachines(header, footer, allMachines);
   const machineBlock = kept.length ? `\n\n📝高稼働機種\n・${kept.join('\n・')}` : '';
-  const post = header + machineBlock + footer;
+  const post = UNIFIED_POST_FORMAT
+    ? composeUnifiedPost(displayName, entry.hall, unifiedGenre, slotPub, pachPub, false)
+    : header + machineBlock + footer;
   const weight = postWeight(post);
   const dropped = allMachines.length - kept.length;
 
