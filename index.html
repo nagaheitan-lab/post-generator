@@ -596,7 +596,7 @@ select option { background: #1a1a2e; }
 
 <script>
 // ========== 定数・データ ==========
-const APP_VERSION = '2026-12-26b'; // 端末間のバージョン確認用（マスタタブ下部に表示）
+const APP_VERSION = '2026-12-27a'; // 端末間のバージョン確認用（マスタタブ下部に表示）
 const CONVERSION_TABLE = [
   [1,10],[11,20],[21,30],[31,40],[41,50],[51,70],[61,80],[71,90],
   [81,100],[91,110],[101,120],[111,130],[121,140],[131,150],[141,160],
@@ -1083,12 +1083,22 @@ function applyUpdate() {
 }
 
 // ========== 時刻 ==========
+let lastNightState = null; // 夜テンプレ判定の前回値（21時・3時の切り替わり検知用）
 function updateTime() {
   const now = new Date();
+  // 生成済みのポストを表示中に21時（または3時）をまたいだら、夜版／通常版に自動で作り直す
+  const nightNow = getTimeType() === 'night';
+  if (lastNightState !== null && lastNightState !== nightNow) {
+    const rs = document.getElementById('resultSection');
+    if (rs && rs.style.display === 'block' && currentPosts && currentPosts.length) {
+      try { regenPost(); } catch (e) { console.log('自動再生成に失敗', e); }
+    }
+  }
+  lastNightState = nightNow;
   const h = now.getHours(), m = now.getMinutes();
   const t = `${String(h).padStart(2,'0')}:${String(m).padStart(2,'0')}`;
   const badge = document.getElementById('timeBadge');
-  if (h >= 21) {
+  if (h >= 21 || h < DAY_CHANGE_HOUR) {
     badge.className = 'time-badge time-night';
     badge.textContent = '🌙 ' + t;
   } else if (h >= 16) {
@@ -1100,9 +1110,21 @@ function updateTime() {
   }
 }
 
+// 日付の切り替え時刻。0時を回っても、この時刻までは前日の営業日として扱う
+// （ポストの日付・スケジュール登録日・夜テンプレの判定に使う）。
+const DAY_CHANGE_HOUR = 3;
+
+// 営業日の日付（0時〜DAY_CHANGE_HOUR時は前日）
+function businessDate() {
+  const d = new Date();
+  if (d.getHours() < DAY_CHANGE_HOUR) d.setDate(d.getDate() - 1);
+  return d;
+}
+
 function getTimeType() {
   const h = new Date().getHours();
-  if (h >= 21) return 'night';
+  // 21時〜翌DAY_CHANGE_HOUR時は夜（0時を回っても夜テンプレのまま）
+  if (h >= 21 || h < DAY_CHANGE_HOUR) return 'night';
   if (h >= 16) return 'evening';
   return 'day';
 }
@@ -1681,7 +1703,7 @@ function processSchedule(appendMode) {
     parsed.push({ campaign, hall });
   });
 
-  const today = new Date();
+  const today = businessDate(); // 0時〜3時は前日の日付
   const dateStr = `${today.getMonth()+1}/${today.getDate()}`;
 
   // マスタ照合
@@ -1751,7 +1773,7 @@ async function parseAndGenerate() {
   document.getElementById('resultSection').style.display = 'none';
 
   const scheduleInfo = todaySchedule.map(s => `ID:${s.id} | ${s.hall} / ${s.campaign}`).join('\n') || 'スケジュール未登録';
-  const today = new Date();
+  const today = businessDate(); // 0時〜3時は前日の日付
   const dateStr = `${today.getMonth()+1}/${today.getDate()}`;
 
   const prompt = `あなたはパチンコホールの取材広告業務のアシスタントです。
@@ -2414,7 +2436,7 @@ function counterLinesUnified(genre, slotPub, pachPub, blank, isNight) {
 }
 
 function composeUnifiedPost(displayName, hall, genre, slotPub, pachPub, blank) {
-  const today = new Date();
+  const today = businessDate(); // 0時〜3時は前日の日付
   const dateStr = `${today.getMonth()+1}/${today.getDate()}`;
   const isNight = getTimeType() === 'night'; // 21時以降
   const footer = isNight
@@ -2424,7 +2446,7 @@ function composeUnifiedPost(displayName, hall, genre, slotPub, pachPub, blank) {
 }
 
 function composePost(hall, campaign, scheduleItem, slotActual, pachinkoActual, forceSimple) {
-  const today = new Date();
+  const today = businessDate(); // 0時〜3時は前日の日付
   const dateStr = `${today.getMonth()+1}/${today.getDate()}`;
   const timeType = getTimeType();
   // 夜テンプレは21時以降（night）のみ。夕方（evening/16〜21時）は通常テンプレと同じ。
@@ -2695,7 +2717,7 @@ function buildBlankTemplate(s) {
   const genre = c ? c.genre : 'slot';
   const simple = isSimplePostHall(s.hall); // グランドグループ：客数とPRだけの簡易形式
   if (UNIFIED_POST_FORMAT) return composeUnifiedPost(displayName, s.hall, genre, null, null, true);
-  const today = new Date();
+  const today = businessDate(); // 0時〜3時は前日の日付
   const dateStr = `${today.getMonth()+1}/${today.getDate()}`;
   const isNight = getTimeType() === 'night';
   const line = (label) => isNight
@@ -3253,7 +3275,7 @@ function nagaseGenPost(id) {
   const displayName = displayForPost(displayNameFor(campaign, entry.campaign || ''));
   const simple = isSimplePostHall(entry.hall); // グランドグループ：客数とPRだけの簡易形式
   const unifiedGenre = (genre === 'both' && !entry.pachinkoCount && entry.slotCount) ? 'slot' : genre;
-  const today = new Date();
+  const today = businessDate(); // 0時〜3時は前日の日付
   const dateStr = `${today.getMonth()+1}/${today.getDate()}`;
   const timeType = getTimeType();
   // 夜テンプレは21時以降（night）のみ。夕方（evening/16〜21時）は通常テンプレと同じ。
